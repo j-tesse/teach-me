@@ -20,7 +20,14 @@ import {
   type SceneContextValue,
 } from './sceneContext.js';
 import { initialPlayerState, playerReducer } from './state.js';
-import { sceneTimings, segmentIndexAt, totalDuration, type NarrationManifest } from './timing.js';
+import {
+  sceneTimings,
+  segmentIndexAt,
+  timelineTime,
+  totalDuration,
+  type NarrationManifest,
+} from './timing.js';
+import { useReducedMotion } from './useReducedMotion.js';
 import { useNarrationClock } from './useNarrationClock.js';
 import './player.css';
 
@@ -101,20 +108,23 @@ export function LessonPlayer({ lesson, components, manifest }: LessonPlayerProps
     onTick: (time) => dispatch({ type: 'tick', time }),
   });
 
-  // GSAP timelines registered by the current scene, seeked to narration time.
+  // GSAP timelines registered by the current scene, seeked to narration time
+  // (with reduced motion: to the end of the current segment, so tweens snap to their end state).
+  const reducedMotion = useReducedMotion();
   const timelines = useRef(new Set<gsap.core.Timeline>());
-  const timeRef = useRef(0);
+  const seekTime = timelineTime(segments, state.time, reducedMotion);
+  const seekRef = useRef(seekTime);
   const registerTimeline = useCallback((tl: gsap.core.Timeline) => {
     timelines.current.add(tl);
-    tl.seek(timeRef.current, false);
+    tl.seek(seekRef.current, false);
     return () => {
       timelines.current.delete(tl);
     };
   }, []);
   useLayoutEffect(() => {
-    timeRef.current = state.time;
-    for (const tl of timelines.current) tl.seek(state.time, false);
-  }, [state.time]);
+    seekRef.current = seekTime;
+    for (const tl of timelines.current) tl.seek(seekTime, false);
+  }, [seekTime]);
 
   const sceneValue = useMemo<SceneContextValue>(
     () => ({ scene, segments, duration, registerTimeline }),

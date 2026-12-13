@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "tts": "tsx packages/tools/src/cli/tts.ts",
+    "validate": "tsx packages/tools/src/cli/validate.ts",
     "build:lesson": "tsx packages/tools/src/cli/build.ts",
     "build:all": "tsx packages/tools/src/cli/build.ts --all",
     "dev:lesson": "tsx packages/tools/src/cli/dev.ts"

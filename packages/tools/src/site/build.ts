@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { build, type InlineConfig } from 'vite';
 import type { Lesson } from '@teach-me/lesson';
-import { REPO_ROOT, lessonDir, listLessonSlugs, loadLesson } from '../lessons.js';
+import { REPO_ROOT, lessonDir, listLessonSlugs } from '../lessons.js';
+import { validateLesson } from '../validate.js';
 import { escapeHtml, lessonPlugin } from './plugin.js';
 
 const PLAYER_DIR = join(REPO_ROOT, 'packages', 'player');
@@ -34,7 +35,7 @@ export function lessonViteConfig(slug: string, lesson: Lesson): InlineConfig {
 
 /** Validates and builds one lesson into `content/<slug>/dist/`. Returns the output dir. */
 export async function buildLesson(slug: string): Promise<{ lesson: Lesson; outDir: string }> {
-  const lesson = await loadLesson(slug);
+  const lesson = await validateLesson(slug);
   const config = lessonViteConfig(slug, lesson);
   await build(config);
   return { lesson, outDir: join(lessonDir(slug), 'dist') };
@@ -45,7 +46,7 @@ export async function buildSite(): Promise<string[]> {
   const slugs = listLessonSlugs();
   if (slugs.length === 0) throw new Error('No lessons found in content/');
   // Load (and validate) all lessons up front so a bad lesson fails before any build work.
-  for (const slug of slugs) await loadLesson(slug);
+  for (const slug of slugs) await validateLesson(slug);
 
   rmSync(SITE_DIR, { recursive: true, force: true });
   mkdirSync(SITE_DIR, { recursive: true });
