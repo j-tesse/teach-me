@@ -15,6 +15,15 @@ export interface LessonMeta {
   slug: Id;
   title: string;
   description: string;
+  /** TTS voice settings for the whole lesson; tooling applies defaults when omitted. */
+  narration?: NarrationSettings;
+}
+
+export interface NarrationSettings {
+  /** Gemini prebuilt voice name, e.g. `Kore`, `Puck`, `Charon`. */
+  voice?: string;
+  /** Natural-language delivery instructions, e.g. `Read in a warm, unhurried tone`. */
+  style?: string;
 }
 
 /** One unit of narration. Its id is the cue animations sync to and the key for its audio file. */

@@ -25,6 +25,8 @@ export function validateLesson(lesson: Lesson): ValidationIssue[] {
   checkId('slug', lesson.slug);
   checkText('title', lesson.title);
   checkText('description', lesson.description);
+  if (lesson.narration?.voice !== undefined) checkText('narration.voice', lesson.narration.voice);
+  if (lesson.narration?.style !== undefined) checkText('narration.style', lesson.narration.style);
   if (lesson.scenes.length === 0) add('scenes', 'lesson must have at least one scene');
 
   const sceneIds = new Set<string>();

@@ -96,6 +96,14 @@ describe('validateLesson', () => {
       'scenes[1].component',
     ]);
   });
+
+  it('accepts optional narration settings but rejects blank ones', () => {
+    expect(paths(lesson(undefined, { narration: { voice: 'Kore', style: 'Calm.' } }))).toEqual([]);
+    expect(paths(lesson(undefined, { narration: { voice: ' ', style: '' } }))).toEqual([
+      'narration.voice',
+      'narration.style',
+    ]);
+  });
 });
 
 describe('assertValidLesson', () => {

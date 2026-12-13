@@ -20,13 +20,14 @@ Repo for producing self-paced, interactive educational content as static website
 ## Layout & commands
 
 - npm workspaces. Strict TS base: `tsconfig.base.json`.
-- `packages/player` — shared React lesson player (Vite lib). `<LessonPlayer lesson components manifest?>`; consumers import `@teach-me/player/style.css`. Build: `npm run build -w @teach-me/player`; dev app (renders `content/example`): `npm run dev -w @teach-me/player`.
+- `packages/player` — shared React lesson player (Vite lib). `<LessonPlayer lesson components manifest?>`; consumers import `@teach-me/player/style.css`. Build: `npm run build -w @teach-me/player`; dev app (renders `content/example`, with `generated/manifest.json` if present): `npm run dev -w @teach-me/player`.
   - State is a pure reducer (`src/state.ts`); timings in `src/timing.ts` (`NarrationManifest`: sceneId → segmentId → `{src, duration}`; missing → duration estimated from text, silent).
   - Scene components take no props; use hooks `useSceneTimeline` (paused GSAP timeline, labels = segment ids, player seeks it to narration time), `useNarration` (current segment/progress), `useScene`.
 - `content/<slug>/components.tsx` — the lesson's scene components (named exports). `content/` resolves `@teach-me/player` to its source via tsconfig `paths`.
 - `packages/lesson` — lesson format: types, `defineLesson`, `validateLesson`/`assertValidLesson`. Pure data, no React (TS source, no build).
 - `content/<slug>/lesson.ts` — `export default defineLesson({...})`. Scenes are `narrated` (segments with ids = animation cues/audio keys, `animation` component name) or `interactive` (`component` name, optional `intro` narration); each has a `checkpoint`. Component refs are export names in `components.tsx`.
-- `content/<slug>/generated/` — TTS audio + timing manifests. Committed (so TTS isn't rerun). `content/<slug>/dist/` — build output (gitignored).
+- `content/<slug>/generated/` — TTS output: `<scene>/<segment>.wav` + `manifest.json` (`NarrationManifest` from `@teach-me/lesson`; `src` relative to the manifest, `duration` measured, `hash` cache key). Committed (so TTS isn't rerun). `content/<slug>/dist/` — build output (gitignored).
+- `npm run tts -- <slug> [--force]` — Gemini TTS (`packages/tools/src/tts/`, model in `client.ts`). Only regenerates segments whose text/voice/style/model hash changed; deletes orphaned audio. Voice/style: optional lesson `narration: { voice, style }` (default voice `Kore`).
 - `content/tsconfig.json` typechecks all lessons (part of root `typecheck`).
 - `packages/tools` — Node CLI tooling, run with `tsx`. Config: `loadConfig()` in `src/config.ts` reads `config.local.json` (copy from `config.example.json`).
 - Root: `npm run typecheck`, `npm run lint` (eslint + prettier check), `npm run format`, `npm test` (vitest, `packages/*/src/**/*.test.ts(x)`).
