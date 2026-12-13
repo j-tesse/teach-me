@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+
+# local config / secrets
+config.local.json
+.claude/settings.local.json
