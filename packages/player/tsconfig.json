@@ -7,5 +7,5 @@
     "types": ["vite/client", "node"],
     "paths": { "@teach-me/player": ["./src/index.ts"] }
   },
-  "include": ["src", "dev", "vite.config.ts"]
+  "include": ["src", "app", "vite.config.ts"]
 }

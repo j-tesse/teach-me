@@ -10,7 +10,10 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "tts": "tsx packages/tools/src/cli/tts.ts"
+    "tts": "tsx packages/tools/src/cli/tts.ts",
+    "build:lesson": "tsx packages/tools/src/cli/build.ts",
+    "build:all": "tsx packages/tools/src/cli/build.ts --all",
+    "dev:lesson": "tsx packages/tools/src/cli/dev.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
