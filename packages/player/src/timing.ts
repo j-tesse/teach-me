@@ -1,20 +1,6 @@
-import type { NarrationSegment, Scene } from '@teach-me/lesson';
+import type { NarrationManifest, NarrationSegment, Scene } from '@teach-me/lesson';
 
-/** Generated narration audio for one segment. */
-export interface SegmentAudio {
-  /** URL of the audio file (relative to the page or absolute). */
-  src: string;
-  /** Length in seconds. */
-  duration: number;
-}
-
-/**
- * Narration audio + timing for a lesson, keyed by scene id then segment id.
- * Segments missing here fall back to an estimated duration (no audio).
- */
-export interface NarrationManifest {
-  scenes: Record<string, Record<string, SegmentAudio>>;
-}
+export type { NarrationManifest, SegmentAudio } from '@teach-me/lesson';
 
 /** A segment placed on its scene's timeline (seconds from scene start). */
 export interface SegmentTiming {
