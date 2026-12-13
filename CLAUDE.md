@@ -36,7 +36,7 @@ Repo for producing self-paced, interactive educational content as static website
 ## Rules
 
 - No environment variables. Secrets/config live in a gitignored local config file (e.g. `config.local.json`); read it explicitly.
-- Workflows (new lesson, script, TTS, animate, build) are Claude Code skills in `.claude/skills/`. Use/extend them rather than ad-hoc steps.
+- Workflows are Claude Code skills in `.claude/skills/`: `make-lesson` (orchestrator) → `new-lesson` (outline.md) → `write-script` (lesson.ts) → `animate-scene` → `generate-audio` → `build-lesson`. Use/extend them rather than ad-hoc steps.
 - Shared player/components live outside `content/`; lessons only hold lesson-specific code and assets.
 - Don't regenerate TTS audio unless its narration text changed (costs money).
 - Keep this file small and accurate; update it when structure changes.
