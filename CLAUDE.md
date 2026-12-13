@@ -21,6 +21,10 @@ Repo for producing self-paced, interactive educational content as static website
 
 - npm workspaces. Strict TS base: `tsconfig.base.json`.
 - `packages/player` — shared React lesson player (Vite lib). Build: `npm run build -w @teach-me/player`.
+- `packages/lesson` — lesson format: types, `defineLesson`, `validateLesson`/`assertValidLesson`. Pure data, no React (TS source, no build).
+- `content/<slug>/lesson.ts` — `export default defineLesson({...})`. Scenes are `narrated` (segments with ids = animation cues/audio keys, `animation` component name) or `interactive` (`component` name, optional `intro` narration); each has a `checkpoint`. Component refs are export names in the lesson's own components module.
+- `content/<slug>/generated/` — TTS audio + timing manifests. Committed (so TTS isn't rerun). `content/<slug>/dist/` — build output (gitignored).
+- `content/tsconfig.json` typechecks all lessons (part of root `typecheck`).
 - `packages/tools` — Node CLI tooling, run with `tsx`. Config: `loadConfig()` in `src/config.ts` reads `config.local.json` (copy from `config.example.json`).
 - Root: `npm run typecheck`, `npm run lint` (eslint + prettier check), `npm run format`, `npm test` (vitest, `packages/*/src/**/*.test.ts(x)`).
 
