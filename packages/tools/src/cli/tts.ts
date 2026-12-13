@@ -2,14 +2,11 @@
  * Generate narration audio for a lesson.
  * Usage: npm run tts -- <slug> [--force]
  */
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { assertValidLesson, type Lesson } from '@teach-me/lesson';
 import { loadConfig } from '../config.js';
+import { lessonDir, loadLesson } from '../lessons.js';
 import { GeminiTtsClient } from '../tts/client.js';
 import { generateNarration } from '../tts/generate.js';
-
-const CONTENT_DIR = fileURLToPath(new URL('../../../../content', import.meta.url));
 
 async function main(argv: string[]): Promise<void> {
   const force = argv.includes('--force');
@@ -19,19 +16,12 @@ async function main(argv: string[]): Promise<void> {
     throw new Error('Usage: npm run tts -- <slug> [--force]');
   }
 
-  const lessonDir = join(CONTENT_DIR, slug);
-  const mod = (await import(pathToFileURL(join(lessonDir, 'lesson.ts')).href)) as {
-    default: Lesson;
-  };
-  const lesson = mod.default;
-  assertValidLesson(lesson);
-  if (lesson.slug !== slug) throw new Error(`lesson.slug "${lesson.slug}" ≠ folder "${slug}"`);
-
+  const lesson = await loadLesson(slug);
   const config = loadConfig();
   const client = new GeminiTtsClient(config.geminiApiKey);
   const { generated, skipped, removed } = await generateNarration({
     lesson,
-    outDir: join(lessonDir, 'generated'),
+    outDir: join(lessonDir(slug), 'generated'),
     client,
     force,
     log: (msg) => console.log(msg),
