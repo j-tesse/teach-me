@@ -1,2 +1,8 @@
 export { LessonPlayer } from './LessonPlayer.js';
-export type { LessonPlayerProps } from './LessonPlayer.js';
+export type { ComponentRegistry, LessonPlayerProps } from './LessonPlayer.js';
+export { useNarration, useScene, useSceneTimeline } from './sceneContext.js';
+export type { NarrationState, SceneContextValue } from './sceneContext.js';
+export { estimateDuration, sceneTimings } from './timing.js';
+export type { NarrationManifest, SegmentAudio, SegmentTiming } from './timing.js';
+export { initialPlayerState, playerReducer } from './state.js';
+export type { PlayerAction, PlayerState, PlayerStatus } from './state.js';
