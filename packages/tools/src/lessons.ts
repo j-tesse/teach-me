@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertValidLesson, type Lesson } from '@teach-me/lesson';
 
@@ -17,8 +17,14 @@ export function listLessonSlugs(): string[] {
 }
 
 /** Imports `content/<slug>/lesson.ts` and validates it; throws a readable error otherwise. */
-export async function loadLesson(slug: string): Promise<Lesson> {
-  const file = join(lessonDir(slug), 'lesson.ts');
+export function loadLesson(slug: string): Promise<Lesson> {
+  return loadLessonFrom(lessonDir(slug));
+}
+
+/** Imports `<dir>/lesson.ts` and validates it; its slug must match the folder name. */
+export async function loadLessonFrom(dir: string): Promise<Lesson> {
+  const slug = basename(dir);
+  const file = join(dir, 'lesson.ts');
   if (!existsSync(file)) throw new Error(`No lesson at ${file}`);
   const mod = (await import(pathToFileURL(file).href)) as { default?: Lesson };
   const lesson = mod.default;

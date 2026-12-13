@@ -42,10 +42,10 @@ export function SlopeAnimation() {
 - Responsive: `viewBox`, no fixed width/height (or cap with CSS `max-width`); text ≥ ~12 units at 320 wide.
 - Colors via player CSS vars (`var(--tm-accent)`, `--tm-text`, `--tm-muted`, `--tm-success`, `--tm-border`, `--tm-surface`) — they handle dark mode. Don't encode meaning by color alone.
 - Accessibility: `role="img"` + `aria-label` describing the final state (or `<title>`); decorative parts `aria-hidden`; keyboard-operable controls; visible focus.
-- Reduced motion: `const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;` inside the build fn → replace movement with short fades / `duration: 0`, keep the same labels so state still follows narration.
+- Reduced motion: the player already seeks timelines to the end of the current segment (each segment snaps to its end state), so key every tween to its segment's label and the end states stay correct. Build fn gets `(tl, segments, { reducedMotion })` (timeline rebuilt on change) — drop decorative movement (scale/slide) there. Outside GSAP (CSS transitions, interactive scenes) use `useReducedMotion()`.
 - Lesson-specific helpers stay in `content/<slug>/`; anything reusable across lessons goes in `packages/player`.
 
 ## Verify
 
-1. `npm run typecheck && npm run lint`
-2. `npm run dev:lesson -- <slug>` (background); open the URL, check the scene: plays in sync, pause/seek/replay, scene jumps, narrow viewport, dark mode. A "Missing component" box means the export name doesn't match `lesson.ts`.
+1. `npm run validate -- <slug> && npm run typecheck && npm run lint`
+2. `npm run dev:lesson -- <slug>` (background); open the URL, check the scene: plays in sync, pause/seek/replay, scene jumps, narrow viewport, dark mode, reduced motion (DevTools → Rendering → emulate `prefers-reduced-motion`). A "Missing component" box means the export name doesn't match `lesson.ts`.

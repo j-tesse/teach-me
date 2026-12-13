@@ -53,3 +53,23 @@ export function segmentIndexAt(timings: readonly SegmentTiming[], time: number):
   }
   return 0;
 }
+
+/** Seconds before the next segment's label that a reduced-motion seek lands on. */
+const SNAP_EPSILON = 1e-3;
+
+/**
+ * Time to seek scene timelines to for narration time `time`. Normally `time`; with reduced
+ * motion, the end of the current segment (just before the next label, or the scene end), so
+ * each segment's tweens jump straight to their end state instead of animating.
+ */
+export function timelineTime(
+  timings: readonly SegmentTiming[],
+  time: number,
+  reducedMotion: boolean,
+): number {
+  if (!reducedMotion || timings.length === 0) return time;
+  const i = segmentIndexAt(timings, time);
+  const next = timings[i + 1];
+  const end = next ? next.start - SNAP_EPSILON : totalDuration(timings);
+  return Math.max(time, end);
+}

@@ -21,7 +21,7 @@ Format: `packages/lesson/src/types.ts`. Example: `content/example/lesson.ts`.
 4. If `content/<slug>/components.tsx` doesn't exist, create it with a placeholder export per referenced name (e.g. `export function Foo() { return <svg viewBox="0 0 320 180" role="img" aria-label="TODO" />; }`) so typecheck and dev work.
 5. Validate:
    ```sh
-   npx tsx -e "import('./packages/tools/src/lessons.ts').then(m => m.loadLesson('<slug>'))"
+   npm run validate -- <slug>
    npm run typecheck
    ```
 6. Editing an existing script: changing a segment's text (or voice/style) re-bills TTS for it — note which segments changed for the user. Renaming a segment/scene id orphans its audio.

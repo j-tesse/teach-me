@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { defineLesson } from '@teach-me/lesson';
 import { initialPlayerState, playerReducer, type PlayerAction, type PlayerState } from './state.js';
-import { estimateDuration, sceneTimings, segmentIndexAt, totalDuration } from './timing.js';
+import {
+  estimateDuration,
+  sceneTimings,
+  segmentIndexAt,
+  timelineTime,
+  totalDuration,
+} from './timing.js';
 
 const run = (state: PlayerState, ...actions: PlayerAction[]) =>
   actions.reduce(playerReducer, state);
@@ -124,5 +130,17 @@ describe('timing', () => {
     expect(segmentIndexAt(t, 2)).toBe(1);
     expect(segmentIndexAt(t, 99)).toBe(1);
     expect(segmentIndexAt([], 1)).toBe(-1);
+  });
+
+  it('snaps timelines to segment ends with reduced motion', () => {
+    const t = sceneTimings(scene, {
+      scenes: { s: { a: { src: 'a', duration: 2 }, b: { src: 'b', duration: 3 } } },
+    });
+    expect(timelineTime(t, 1, false)).toBe(1);
+    expect(timelineTime(t, 0, true)).toBeCloseTo(2, 2);
+    expect(timelineTime(t, 0, true)).toBeLessThan(2);
+    expect(timelineTime(t, 2, true)).toBe(5);
+    expect(timelineTime(t, 9, true)).toBe(9);
+    expect(timelineTime([], 1, true)).toBe(1);
   });
 });

@@ -1,11 +1,17 @@
 import { useId, useState } from 'react';
-import { useNarration, useSceneTimeline } from '@teach-me/player';
+import { useNarration, useReducedMotion, useSceneTimeline } from '@teach-me/player';
 
-/** Narrated: a circle fades in on "hello", then grows during "circle". */
+/**
+ * Narrated: a circle fades in on "hello", then grows during "circle".
+ * Reduced motion: the player snaps each segment to its end state; we also drop the
+ * scale/slide so only opacity and the final radius change.
+ */
 export function IntroAnimation() {
-  const ref = useSceneTimeline<SVGSVGElement>((tl) => {
-    tl.fromTo('.dot', { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.8 }, 'hello')
-      .fromTo('.label', { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.6 }, 'hello+=0.4')
+  const ref = useSceneTimeline<SVGSVGElement>((tl, _segments, { reducedMotion }) => {
+    const pop = reducedMotion ? 1 : 0.4;
+    const rise = reducedMotion ? 0 : 10;
+    tl.fromTo('.dot', { opacity: 0, scale: pop }, { opacity: 1, scale: 1, duration: 0.8 }, 'hello')
+      .fromTo('.label', { opacity: 0, y: rise }, { opacity: 1, y: 0, duration: 0.6 }, 'hello+=0.4')
       .to('.dot', { attr: { r: 70 }, duration: 2, ease: 'power2.inOut' }, 'circle')
       .to('.label', { opacity: 0, duration: 0.4 }, 'circle');
   });
@@ -30,6 +36,7 @@ export function IntroAnimation() {
 export function CircleExplorer() {
   const [r, setR] = useState(40);
   const { segmentId } = useNarration();
+  const reducedMotion = useReducedMotion();
   const id = useId();
   return (
     <div style={{ display: 'grid', gap: '1rem', justifyItems: 'center', padding: '1rem' }}>
@@ -40,7 +47,13 @@ export function CircleExplorer() {
         role="img"
         aria-label={`Circle, radius ${r}`}
       >
-        <circle cx="100" cy="100" r={r} fill="var(--tm-accent)" />
+        <circle
+          cx="100"
+          cy="100"
+          r={r}
+          fill="var(--tm-accent)"
+          style={{ transition: reducedMotion ? 'none' : 'r 0.15s ease-out' }}
+        />
       </svg>
       <label htmlFor={id} style={{ display: 'grid', gap: '0.25rem', justifyItems: 'center' }}>
         Radius: {r}

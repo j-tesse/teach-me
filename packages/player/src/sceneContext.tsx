@@ -3,6 +3,7 @@ import type { Context, RefObject } from 'react';
 import { gsap } from 'gsap';
 import type { Scene } from '@teach-me/lesson';
 import type { SegmentTiming } from './timing.js';
+import { useReducedMotion } from './useReducedMotion.js';
 
 /** Stable per-scene data (does not change while the scene plays). */
 export interface SceneContextValue {
@@ -23,6 +24,11 @@ export interface NarrationState {
   segmentIndex: number;
   /** 0..1 within the current segment. */
   segmentProgress: number;
+}
+
+export interface TimelineBuildOptions {
+  /** User prefers reduced motion: prefer fades / instant sets over movement. */
+  reducedMotion: boolean;
 }
 
 export const SceneContext = createContext<SceneContextValue | null>(null);
@@ -50,13 +56,22 @@ export function useNarration(): NarrationState {
  * Each segment id is a label at the segment's start, so position tweens with it:
  * `tl.to('.dot', { x: 100, duration: 1 }, 'circle')`.
  *
+ * With reduced motion the player snaps the timeline to the end of the current segment
+ * (tweens jump to their end state); `reducedMotion` lets `build` simplify further, and the
+ * timeline is rebuilt when the preference changes.
+ *
  * Returns a ref to attach to the root element; selector strings are scoped to it.
  */
 export function useSceneTimeline<T extends Element>(
-  build: (tl: gsap.core.Timeline, segments: readonly SegmentTiming[]) => void,
+  build: (
+    tl: gsap.core.Timeline,
+    segments: readonly SegmentTiming[],
+    options: TimelineBuildOptions,
+  ) => void,
 ): RefObject<T | null> {
   const scope = useRef<T>(null);
   const { segments, duration, registerTimeline } = useScene();
+  const reducedMotion = useReducedMotion();
   const onBuild = useEffectEvent(build);
 
   useLayoutEffect(() => {
@@ -64,7 +79,7 @@ export function useSceneTimeline<T extends Element>(
     const ctx = gsap.context(() => {
       const tl = gsap.timeline({ paused: true });
       for (const s of segments) tl.addLabel(s.id, s.start);
-      onBuild(tl, segments);
+      onBuild(tl, segments, { reducedMotion });
       // Pad so the timeline spans the whole narration.
       if (tl.duration() < duration) tl.set({}, {}, duration);
       unregister = registerTimeline(tl);
@@ -73,7 +88,7 @@ export function useSceneTimeline<T extends Element>(
       unregister();
       ctx.revert();
     };
-  }, [segments, duration, registerTimeline]);
+  }, [segments, duration, registerTimeline, reducedMotion]);
 
   return scope;
 }
