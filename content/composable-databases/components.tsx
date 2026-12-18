@@ -1707,9 +1707,897 @@ export function AnalyticalStorageAnimation() {
   );
 }
 
-export function TransactionalStorageAnimation() {
+// ---------------------------------------------------------------------------
+// Scene 4 — transactional-storage
+// ---------------------------------------------------------------------------
+
+const REPL = LAYER.replication.color;
+const MONO_FONT = 'ui-monospace, monospace';
+const KEY = { w: 26, h: 16, pitch: 28 };
+/** Disk rows of the LSM tree (top y); row contents start at ROW_X. */
+const ROW_X = 40;
+const ROW_Y = { wal: 98, l0: 122, l1: 146 } as const;
+const rowX = (i: number) => ROW_X + i * KEY.pitch;
+const MEMTABLE = { x: 150, y: 24, w: 156, h: 46 };
+const MEM_Y = 47;
+const memX = (i: number) => MEMTABLE.x + 10 + i * 30;
+/** The incoming write, top-left in the memory zone. */
+const PUT = { x: 40, y: 40, w: 50 };
+const l0NewX = (i: number) => 154 + i * KEY.pitch;
+const OLTP_OPS = ['get k5', 'put k7', 'get k2'] as const;
+const OP = { x: 16, y0: 46, pitch: 26, w: 56, h: 18 };
+const KV_BLOCK = { x: 150, y: 60, w: 154, h: 22 };
+
+/** Row → key encoding example. */
+const KEY_PARTS = [
+  { text: '/users', sub: 'table', x: 16, w: 56 },
+  { text: '/pk', sub: 'index', x: 76, w: 44 },
+  { text: '/42', sub: 'primary key', x: 124, w: 56 },
+] as const;
+const KEY_Y = 20;
+const VALUE = { x: 204, w: 104 };
+
+/** Key-space bar: drawn at its final (top) position; sits BAR_DROP lower before the split. */
+const BAR = { x: 8, y: 12, w: 304, h: 20 };
+const BAR_DROP = 88;
+const TABLE_SEGS = [
+  { label: 'orders', from: 0, to: 0.3 },
+  { label: 'users · email', from: 0.3, to: 0.62 },
+  { label: 'users · pk', from: 0.62, to: 1 },
+] as const;
+const segX = (f: number) => BAR.x + f * BAR.w;
+const RANGE_GAP = 6;
+const joinedW = BAR.w / 3;
+const splitW = (BAR.w - 2 * RANGE_GAP) / 3;
+const joinedX = (i: number) => BAR.x + i * joinedW;
+const splitX = (i: number) => BAR.x + i * (splitW + RANGE_GAP);
+const RANGES = [0, 1, 2] as const;
+
+/** Raft: three nodes, each holding a replica of every range; range r's leader is node r. */
+const RAFT_NODE = { y: 58, w: 96, h: 116 };
+const nodeX = (n: number) => 8 + n * 104;
+const TILE = { dx: 6, w: 84, h: 18, y0: 78, pitch: 22 };
+const tileY = (r: number) => TILE.y0 + r * TILE.pitch;
+const LOG_CELL = { dx: 22, pitch: 11, w: 9, h: 10 };
+/** x of log cell `j` in node `n`'s tile (any range). */
+const cellX = (n: number, j: number) => nodeX(n) + TILE.dx + LOG_CELL.dx + j * LOG_CELL.pitch;
+const cellY = (r: number) => tileY(r) + 4;
+const NEW_LOG_CELL = 3;
+const ENGINE_Y = 148;
+const RAFT_NODES = [0, 1, 2] as const;
+
+function KeyChip({
+  x,
+  y,
+  label,
+  deleted = false,
+  className,
+}: {
+  x: number;
+  y: number;
+  label: string;
+  /** Tombstone: dashed, struck through (a delete marker). */
+  deleted?: boolean;
+  className?: string;
+}) {
   return (
-    <svg viewBox="0 0 320 180" role="img" aria-label="TODO: LSM engine and Raft replication" />
+    <g className={className}>
+      <rect
+        x={x}
+        y={y}
+        width={KEY.w}
+        height={KEY.h}
+        rx={3}
+        fill={deleted ? 'var(--tm-surface)' : STORAGE}
+        fillOpacity={deleted ? 1 : TINT_OPACITY}
+        stroke={STORAGE}
+        strokeWidth={1.25}
+        strokeDasharray={deleted ? '3 2' : undefined}
+      />
+      <text
+        x={x + KEY.w / 2}
+        y={y + KEY.h / 2}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={11}
+        fontFamily={MONO_FONT}
+        fill="var(--tm-text)"
+      >
+        {label}
+      </text>
+      {deleted && (
+        <line
+          x1={x + 4}
+          x2={x + KEY.w - 4}
+          y1={y + KEY.h / 2}
+          y2={y + KEY.h / 2}
+          stroke="var(--tm-text)"
+          strokeWidth={1.25}
+        />
+      )}
+    </g>
+  );
+}
+
+/** Dashed-free outline around a run of key chips: one sorted, immutable file. */
+function SstFrame({ x, y, n, className }: { x: number; y: number; n: number; className: string }) {
+  return (
+    <rect
+      className={className}
+      x={x - 4}
+      y={y - 3}
+      width={(n - 1) * KEY.pitch + KEY.w + 8}
+      height={KEY.h + 6}
+      rx={4}
+      fill="none"
+      stroke="var(--tm-muted)"
+      strokeWidth={1.25}
+    />
+  );
+}
+
+export function TransactionalStorageAnimation() {
+  const ref = useSceneTimeline<SVGSVGElement>((tl, segments, { reducedMotion }) => {
+    const at = (seg: string, phrase: string) => phraseTime(segments, seg, phrase);
+    const show = (targets: string | string[], pos: string | number, stagger = 0) =>
+      tl.fromTo(targets, { opacity: 0 }, { opacity: 1, duration: 0.4, stagger }, pos);
+    const hide = (targets: string | string[], pos: string | number) =>
+      tl.to(targets, { opacity: 0, duration: 0.4 }, pos);
+    /** Move a chip by (dx, dy) relative to where it is drawn. */
+    const move = (target: string, dx: number, dy: number, pos: number | string, duration = 0.9) =>
+      tl.to(target, { x: dx, y: dy, duration, ease: 'power2.inOut' }, pos);
+
+    // oltp-needs — point reads/writes hit an embeddable, ordered key-value engine.
+    show('.oltp-head', 'oltp-needs');
+    show('.op', 'oltp-needs+=0.3', 0.15);
+    show('.oltp-yes', at('oltp-needs', 'fast point reads'));
+    show('.oltp-no', at('oltp-needs', 'not big scans'));
+    const kv = at('oltp-needs', 'The standard building block');
+    show('.kv-block', kv);
+    tl.fromTo(
+      '.op-line',
+      { strokeDashoffset: 1 },
+      { strokeDashoffset: 0, duration: 0.5, stagger: 0.1 },
+      kv + 0.3,
+    );
+    show(['.kv-keys', '.kv-note'], at('oltp-needs', 'ordered key-value engine'), 0.1);
+
+    // wal-memtable — RocksDB / Pebble LSM: a write is appended to the WAL and
+    // inserted (in sorted position) into the memtable.
+    hide('.oltp', 'wal-memtable');
+    show('.lsm', 'wal-memtable+=0.3');
+    const write = at('wal-memtable', 'Watch a write arrive');
+    tl.fromTo(
+      '.put',
+      { opacity: 0, x: reducedMotion ? 0 : -24 },
+      { opacity: 1, x: 0, duration: 0.5 },
+      write,
+    );
+    const wal = at('wal-memtable', 'appended to a write-ahead log');
+    tl.fromTo(
+      '.wal-new',
+      { opacity: 0, x: PUT.x - rowX(3), y: PUT.y - ROW_Y.wal },
+      { opacity: 1, x: 0, y: 0, duration: 0.9, ease: 'power2.inOut' },
+      wal,
+    );
+    const mem = at('wal-memtable', 'inserted into');
+    tl.fromTo('.mem-k8', { x: 0, y: 0 }, { x: 30, duration: 0.5 }, mem);
+    tl.fromTo(
+      '.mem-k7',
+      { opacity: 0, x: PUT.x - memX(2), y: PUT.y - MEM_Y },
+      { opacity: 1, x: 0, y: 0, duration: 0.9, ease: 'power2.inOut' },
+      mem + 0.3,
+    );
+    hide('.put', mem + 1);
+
+    // flush-sstable — the full memtable becomes a sorted, immutable L0 file; the WAL
+    // it protected is no longer needed.
+    show('.mem-full', 'flush-sstable');
+    const flush = at('flush-sstable', 'flushed to disk');
+    const toL0 = ROW_Y.l0 - MEM_Y;
+    tl.fromTo(['.mem-k2', '.mem-k5'], { x: 0, y: 0 }, { x: 0, y: 0, duration: 0.01 }, 0);
+    move('.mem-k2', l0NewX(0) - memX(0), toL0, flush);
+    move('.mem-k5', l0NewX(1) - memX(1), toL0, flush + 0.08);
+    move('.mem-k7', l0NewX(2) - memX(2), toL0, flush + 0.16);
+    move('.mem-k8', l0NewX(3) - memX(2), toL0, flush + 0.24);
+    hide('.mem-full', flush + 0.4);
+    show(['.sst-new', '.flush-note'], flush + 1);
+    hide('.wal-chip', flush + 1.2);
+
+    // compaction — L0 files merge into one larger sorted L1 file; the overwritten k5
+    // and the deleted k8 (value + tombstone) are dropped.
+    hide(['.flush-note', '.sst-old', '.sst-new'], 'compaction');
+    const compact = at('compaction', 'compaction merges');
+    const toL1 = ROW_Y.l1 - MEM_Y;
+    const dy = ROW_Y.l1 - ROW_Y.l0;
+    tl.fromTo(['.old-k1', '.old-k5', '.old-k8'], { x: 0, y: 0 }, { x: 0, duration: 0.01 }, 0);
+    move('.old-k1', 0, dy, compact);
+    move('.mem-k2', rowX(1) - memX(0), toL1, compact + 0.08);
+    move('.old-k5', rowX(2) - rowX(1), dy, compact + 0.16);
+    move('.mem-k5', rowX(2) - memX(1), toL1, compact + 0.16);
+    move('.mem-k7', rowX(3) - memX(2), toL1, compact + 0.24);
+    move('.old-k8', rowX(4) - rowX(2), dy, compact + 0.32);
+    move('.mem-k8', rowX(4) - memX(2), toL1, compact + 0.32);
+    const drop = Math.max(at('compaction', 'dropping overwritten'), compact + 1.3);
+    hide('.dropped', drop);
+    show('.drop-note', drop + 0.2);
+    show('.sst-l1', drop + 0.4);
+    show('.btree-note', at('compaction', 'If you prefer B-trees'));
+
+    // rows-as-keys — /table/index/pk → row; each table and index is a key range.
+    hide('.lsm', 'rows-as-keys');
+    const key = at('rows-as-keys', 'A key is the table');
+    show('.key-part', key + 0.2, 0.35);
+    show('.key-sub', key + 0.4, 0.35);
+    show(['.key-arrow', '.key-value', '.value-sub'], at('rows-as-keys', 'The value is the row'));
+    const ranges = at('rows-as-keys', 'every SQL table');
+    tl.fromTo(
+      '.keybar',
+      { opacity: 0, y: BAR_DROP },
+      { opacity: 1, y: BAR_DROP, duration: 0.4 },
+      ranges,
+    );
+    show('.table-seg', ranges + 0.4, 0.25);
+    show(['.key-mark', '.keyspace-note'], ranges + 1);
+
+    // split-ranges — the key space moves up and breaks into three ranges.
+    hide(
+      ['.key-part', '.key-sub', '.key-arrow', '.key-value', '.value-sub', '.keyspace-note'],
+      'split-ranges',
+    );
+    hide(['.key-mark', '.table-seg'], 'split-ranges');
+    tl.to('.keybar', { y: 0, duration: 0.8, ease: 'power2.inOut' }, 'split-ranges+=0.3');
+    RANGES.forEach((i) =>
+      tl.fromTo(
+        `.range-${i}`,
+        { attr: { x: joinedX(i), width: joinedW } },
+        { attr: { x: splitX(i), width: splitW }, duration: 0.6, ease: 'power2.out' },
+        'split-ranges+=1.1',
+      ),
+    );
+    tl.fromTo('.range-repl', { opacity: 0 }, { opacity: 1, duration: 0.6 }, 'split-ranges+=1.1');
+    hide('.bar-stor', 'split-ranges+=1.1');
+    show('.range-label', 'split-ranges+=1.5', 0.15);
+
+    // raft-replicate — every node holds every range; one leader per range appends a log
+    // entry, followers copy it, and each node's KV engine applies the log.
+    show('.node', 'raft-replicate', 0.15);
+    show('.raft-libs', at('raft-replicate', 'Raft library'));
+    show(['.lead-mark', '.legend'], at('raft-replicate', 'Each range has a leader'), 0.15);
+    const append = at('raft-replicate', 'appends entries');
+    show('.lead-new', append, 0.15);
+    const copy = at('raft-replicate', 'followers that copy');
+    if (!reducedMotion) {
+      RANGES.forEach((r) =>
+        RAFT_NODES.filter((n) => n !== r).forEach((n) => {
+          const dot = `.fly-${r}-${n}`;
+          tl.fromTo(dot, { opacity: 0, x: 0 }, { opacity: 1, duration: 0.15 }, copy)
+            .to(
+              dot,
+              { x: cellX(n, NEW_LOG_CELL) - cellX(r, NEW_LOG_CELL), duration: 0.8 },
+              copy + 0.15,
+            )
+            .to(dot, { opacity: 0, duration: 0.15 }, copy + 0.95);
+        }),
+      );
+    }
+    show('.fol-new', copy + 0.9);
+    const apply = at('raft-replicate', 'The key-value engine on every node');
+    show('.new-fill', apply + 0.4);
+    tl.fromTo(
+      '.engine-glow',
+      { opacity: 0 },
+      { opacity: 1, duration: 0.4, yoyo: true, repeat: 1 },
+      apply + 0.4,
+    );
+
+    // kv-plus-raft — the takeaway equation replaces the key bar.
+    hide('.keybar', 'kv-plus-raft');
+    show('.equation', 'kv-plus-raft+=0.3', 0.25);
+  });
+
+  const tileX = (n: number) => nodeX(n) + TILE.dx;
+
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 0 320 180"
+      role="img"
+      aria-label="Transactional storage kit. OLTP needs fast point reads and writes, served by an embeddable, ordered key-value engine. In an LSM engine such as RocksDB or Pebble, a write is appended to a write-ahead log and inserted into a sorted in-memory memtable; a full memtable is flushed to disk as a sorted, immutable L0 file, and compaction merges files into larger sorted levels, dropping overwritten and deleted keys (B-tree alternatives: LMDB, WiredTiger). Rows map to keys of the form /table/index/primary-key with the row as value, so every table and index is a key range. The key space is split into three ranges; each range is replicated on three nodes by Raft (etcd raft, raft-rs, openraft): a leader appends log entries, followers copy them, and every node's key-value engine applies the log. Final frame: KV engine plus Raft equals distributed, consistent storage, above three nodes each holding replicas r1 to r3 with one leader per range."
+    >
+      <g aria-hidden="true" fontSize={12}>
+        {/* oltp-needs */}
+        <g className="oltp">
+          <text
+            className="oltp-head"
+            x={160}
+            y={22}
+            textAnchor="middle"
+            fontSize={13}
+            fontWeight={700}
+            fill="var(--tm-text)"
+          >
+            Transactional workload (OLTP)
+          </text>
+          {OLTP_OPS.map((op, i) => {
+            const y = OP.y0 + i * OP.pitch;
+            return (
+              <g key={op}>
+                <line
+                  className="op-line"
+                  x1={OP.x + OP.w}
+                  y1={y + OP.h / 2}
+                  x2={KV_BLOCK.x}
+                  y2={KV_BLOCK.y + KV_BLOCK.h / 2}
+                  pathLength={1}
+                  strokeDasharray="1 1"
+                  stroke="var(--tm-muted)"
+                  strokeWidth={1.25}
+                />
+                <g className="op">
+                  <rect
+                    x={OP.x}
+                    y={y}
+                    width={OP.w}
+                    height={OP.h}
+                    rx={4}
+                    fill="var(--tm-surface)"
+                    stroke="var(--tm-muted)"
+                    strokeWidth={1.25}
+                  />
+                  <text
+                    x={OP.x + OP.w / 2}
+                    y={y + OP.h / 2}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={11}
+                    fontFamily={MONO_FONT}
+                    fill="var(--tm-text)"
+                  >
+                    {op}
+                  </text>
+                </g>
+              </g>
+            );
+          })}
+          <LayerBlock
+            className="kv-block"
+            layer={LAYER.storage}
+            x={KV_BLOCK.x}
+            y={KV_BLOCK.y}
+            width={KV_BLOCK.w}
+            height={KV_BLOCK.h}
+            text="Ordered KV engine"
+          />
+          <g className="kv-keys">
+            {['k1', 'k2', 'k5', 'k7', 'k9'].map((k, i) => (
+              <KeyChip key={k} x={KV_BLOCK.x + i * KEY.pitch} y={90} label={k} />
+            ))}
+          </g>
+          <text className="kv-note" x={KV_BLOCK.x} y={122} fontSize={11} fill="var(--tm-muted)">
+            embeddable · keys kept sorted
+          </text>
+          <text className="oltp-yes" x={OP.x} y={146} fill="var(--tm-text)">
+            ✓ fast point reads &amp; writes
+          </text>
+          <text className="oltp-no" x={OP.x} y={164} fill="var(--tm-muted)">
+            ✗ not big scans
+          </text>
+        </g>
+
+        {/* LSM tree: memory (memtable) above, disk (WAL, L0, L1) below */}
+        <g className="lsm">
+          <text x={8} y={14} fontWeight={700} fill="var(--tm-text)">
+            RocksDB · Pebble
+            <tspan fontWeight={400} fill="var(--tm-muted)">
+              {' '}
+              — LSM tree
+            </tspan>
+          </text>
+          <line
+            x1={8}
+            x2={312}
+            y1={84}
+            y2={84}
+            stroke="var(--tm-border)"
+            strokeWidth={1.25}
+            strokeDasharray="4 3"
+          />
+          <g fontSize={11} fill="var(--tm-muted)" textAnchor="end">
+            <text x={312} y={79}>
+              memory ↑
+            </text>
+            <text x={312} y={96}>
+              disk ↓
+            </text>
+          </g>
+          <g fontSize={11} fontWeight={700} fill="var(--tm-text)">
+            {(
+              [
+                ['WAL', ROW_Y.wal],
+                ['L0', ROW_Y.l0],
+                ['L1', ROW_Y.l1],
+              ] as const
+            ).map(([label, y]) => (
+              <text key={label} x={8} y={y + KEY.h / 2} dominantBaseline="central">
+                {label}
+              </text>
+            ))}
+          </g>
+          <rect
+            x={MEMTABLE.x}
+            y={MEMTABLE.y}
+            width={MEMTABLE.w}
+            height={MEMTABLE.h}
+            rx={5}
+            fill="none"
+            stroke={STORAGE}
+            strokeWidth={1.5}
+          />
+          <text
+            x={MEMTABLE.x + 8}
+            y={MEMTABLE.y + 13}
+            fontSize={11}
+            fontWeight={600}
+            fill="var(--tm-text)"
+          >
+            memtable · sorted
+          </text>
+          <text
+            className="mem-full"
+            x={MEMTABLE.x + MEMTABLE.w - 8}
+            y={MEMTABLE.y + 13}
+            textAnchor="end"
+            fontSize={11}
+            fontWeight={700}
+            fill="var(--tm-accent)"
+          >
+            full
+          </text>
+
+          {/* WAL: arrival order (unsorted) */}
+          <KeyChip className="wal-chip" x={rowX(0)} y={ROW_Y.wal} label="k5" />
+          <KeyChip className="wal-chip" x={rowX(1)} y={ROW_Y.wal} label="k2" />
+          <KeyChip className="wal-chip" x={rowX(2)} y={ROW_Y.wal} label="k8" deleted />
+          <KeyChip className="wal-chip wal-new" x={rowX(3)} y={ROW_Y.wal} label="k7" />
+
+          {/* L0 / L1 files */}
+          <SstFrame className="sst-old" x={rowX(0)} y={ROW_Y.l0} n={3} />
+          <SstFrame className="sst-new" x={l0NewX(0)} y={ROW_Y.l0} n={4} />
+          <SstFrame className="sst-l1" x={rowX(0)} y={ROW_Y.l1} n={4} />
+          <KeyChip className="old-k1" x={rowX(0)} y={ROW_Y.l0} label="k1" />
+          <KeyChip className="old-k5 dropped" x={rowX(1)} y={ROW_Y.l0} label="k5" />
+          <KeyChip className="old-k8 dropped" x={rowX(2)} y={ROW_Y.l0} label="k8" />
+
+          {/* Memtable entries (later flushed, then compacted) */}
+          <KeyChip className="mem-k2" x={memX(0)} y={MEM_Y} label="k2" />
+          <KeyChip className="mem-k5" x={memX(1)} y={MEM_Y} label="k5" />
+          <KeyChip className="mem-k8 dropped" x={memX(2)} y={MEM_Y} label="k8" deleted />
+          <KeyChip className="mem-k7" x={memX(2)} y={MEM_Y} label="k7" />
+
+          <g className="put">
+            <rect
+              x={PUT.x}
+              y={PUT.y}
+              width={PUT.w}
+              height={KEY.h}
+              rx={3}
+              fill="var(--tm-surface)"
+              stroke="var(--tm-accent)"
+              strokeWidth={1.5}
+            />
+            <text
+              x={PUT.x + PUT.w / 2}
+              y={PUT.y + KEY.h / 2}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={11}
+              fontFamily={MONO_FONT}
+              fontWeight={700}
+              fill="var(--tm-text)"
+            >
+              put k7
+            </text>
+          </g>
+
+          <g fontSize={11} fill="var(--tm-muted)">
+            <text className="flush-note" x={8} y={176}>
+              flush → a sorted, immutable file (SSTable) in L0
+            </text>
+            <text
+              className="drop-note"
+              x={rowX(4) + 8}
+              y={ROW_Y.l1 + KEY.h / 2}
+              dominantBaseline="central"
+            >
+              dropped: old k5 · deleted k8
+            </text>
+            <text className="btree-note" x={8} y={176}>
+              B-tree alternatives: LMDB · WiredTiger
+            </text>
+          </g>
+        </g>
+
+        {/* rows-as-keys: /table/index/pk → row */}
+        {KEY_PARTS.map((p) => (
+          <g key={p.text}>
+            <g className="key-part">
+              <rect
+                x={p.x}
+                y={KEY_Y}
+                width={p.w}
+                height={22}
+                rx={4}
+                fill={STORAGE}
+                fillOpacity={TINT_OPACITY}
+                stroke={STORAGE}
+                strokeWidth={1.25}
+              />
+              <text
+                x={p.x + p.w / 2}
+                y={KEY_Y + 11}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontFamily={MONO_FONT}
+                fontWeight={700}
+                fill="var(--tm-text)"
+              >
+                {p.text}
+              </text>
+            </g>
+            <text
+              className="key-sub"
+              x={p.x + p.w / 2}
+              y={56}
+              textAnchor="middle"
+              fontSize={11}
+              fill="var(--tm-muted)"
+            >
+              {p.sub}
+            </text>
+          </g>
+        ))}
+        <text
+          className="key-arrow"
+          x={192}
+          y={KEY_Y + 11}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={14}
+          fill="var(--tm-text)"
+        >
+          →
+        </text>
+        <g className="key-value">
+          <rect
+            x={VALUE.x}
+            y={KEY_Y}
+            width={VALUE.w}
+            height={22}
+            rx={4}
+            fill="var(--tm-surface)"
+            stroke="var(--tm-muted)"
+            strokeWidth={1.25}
+          />
+          <text
+            x={VALUE.x + VALUE.w / 2}
+            y={KEY_Y + 11}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={11}
+            fontFamily={MONO_FONT}
+            fill="var(--tm-text)"
+          >
+            (&apos;Ada&apos;, &apos;NL&apos;)
+          </text>
+        </g>
+        <text
+          className="value-sub"
+          x={VALUE.x + VALUE.w / 2}
+          y={56}
+          textAnchor="middle"
+          fontSize={11}
+          fill="var(--tm-muted)"
+        >
+          row
+        </text>
+        <text
+          className="keyspace-note"
+          x={160}
+          y={BAR.y + BAR_DROP + BAR.h + 20}
+          textAnchor="middle"
+          fontSize={11}
+          fill="var(--tm-muted)"
+        >
+          sorted key space: each table &amp; index is one range
+        </text>
+
+        {/* Key-space bar → three ranges */}
+        <g className="keybar">
+          <rect
+            className="bar-stor"
+            x={BAR.x}
+            y={BAR.y}
+            width={BAR.w}
+            height={BAR.h}
+            fill={STORAGE}
+            fillOpacity={TINT_OPACITY}
+            stroke={STORAGE}
+            strokeWidth={1.25}
+          />
+          {RANGES.map((i) => (
+            <g key={i}>
+              <rect
+                className={`range-${i} range-repl`}
+                x={joinedX(i)}
+                y={BAR.y}
+                width={joinedW}
+                height={BAR.h}
+                rx={4}
+                fill="var(--tm-surface)"
+                stroke={REPL}
+                strokeWidth={1.5}
+              />
+              <rect
+                className={`range-${i} range-repl`}
+                x={joinedX(i)}
+                y={BAR.y}
+                width={joinedW}
+                height={BAR.h}
+                rx={4}
+                fill={REPL}
+                fillOpacity={TINT_OPACITY}
+              />
+              <text
+                className="range-label"
+                x={splitX(i) + splitW / 2}
+                y={BAR.y + BAR.h / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={11}
+                fontWeight={700}
+                fill="var(--tm-text)"
+              >
+                range r{i + 1}
+              </text>
+            </g>
+          ))}
+          {TABLE_SEGS.map((s, i) => (
+            <g key={s.label} className="table-seg">
+              {i > 0 && (
+                <line
+                  x1={segX(s.from)}
+                  x2={segX(s.from)}
+                  y1={BAR.y}
+                  y2={BAR.y + BAR.h}
+                  stroke={STORAGE}
+                  strokeWidth={1.5}
+                />
+              )}
+              <text
+                x={segX((s.from + s.to) / 2)}
+                y={BAR.y + BAR.h / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={11}
+                fontWeight={600}
+                fill="var(--tm-text)"
+              >
+                {s.label}
+              </text>
+            </g>
+          ))}
+          <g className="key-mark">
+            <path d={`M${segX(0.85) - 4} ${BAR.y - 5} h8 l-4 5 z`} fill="var(--tm-text)" />
+            <text
+              x={segX(0.85)}
+              y={BAR.y - 8}
+              textAnchor="middle"
+              fontSize={11}
+              fontFamily={MONO_FONT}
+              fill="var(--tm-text)"
+            >
+              /users/pk/42
+            </text>
+          </g>
+        </g>
+
+        {/* Raft: three nodes, each with a replica of every range */}
+        <g fontSize={11}>
+          <text className="raft-libs" x={8} y={50} fill="var(--tm-muted)">
+            Raft libs: etcd raft · raft-rs · openraft
+          </text>
+          <text className="legend" x={312} y={50} textAnchor="end" fill="var(--tm-text)">
+            ★ = leader
+          </text>
+        </g>
+        {RAFT_NODES.map((n) => (
+          <g key={n}>
+            <g className="node">
+              <rect
+                x={nodeX(n)}
+                y={RAFT_NODE.y}
+                width={RAFT_NODE.w}
+                height={RAFT_NODE.h}
+                rx={6}
+                fill="none"
+                stroke="var(--tm-border)"
+                strokeWidth={1.25}
+              />
+              <text
+                x={nodeX(n) + 8}
+                y={RAFT_NODE.y + 13}
+                fontSize={11}
+                fontWeight={700}
+                fill="var(--tm-muted)"
+              >
+                node {n + 1}
+              </text>
+              {RANGES.map((r) => (
+                <g key={r}>
+                  <rect
+                    x={tileX(n)}
+                    y={tileY(r)}
+                    width={TILE.w}
+                    height={TILE.h}
+                    rx={4}
+                    fill="var(--tm-surface)"
+                    stroke={REPL}
+                    strokeWidth={1.25}
+                    strokeDasharray="3 2"
+                  />
+                  {r === n && (
+                    <g className="lead-mark">
+                      <rect
+                        x={tileX(n)}
+                        y={tileY(r)}
+                        width={TILE.w}
+                        height={TILE.h}
+                        rx={4}
+                        fill={REPL}
+                        fillOpacity={TINT_OPACITY}
+                        stroke={REPL}
+                        strokeWidth={2}
+                      />
+                      <text
+                        x={tileX(n) + TILE.w - 5}
+                        y={tileY(r) + TILE.h / 2}
+                        textAnchor="end"
+                        dominantBaseline="central"
+                        fontSize={11}
+                        fill="var(--tm-text)"
+                      >
+                        ★
+                      </text>
+                    </g>
+                  )}
+                  <text
+                    x={tileX(n) + 5}
+                    y={tileY(r) + TILE.h / 2}
+                    dominantBaseline="central"
+                    fontSize={11}
+                    fontWeight={700}
+                    fill="var(--tm-text)"
+                  >
+                    r{r + 1}
+                  </text>
+                  {[0, 1, 2].map((j) => (
+                    <rect
+                      key={j}
+                      x={cellX(n, j)}
+                      y={cellY(r)}
+                      width={LOG_CELL.w}
+                      height={LOG_CELL.h}
+                      rx={1.5}
+                      fill={REPL}
+                    />
+                  ))}
+                </g>
+              ))}
+              <LayerBlock
+                layer={LAYER.storage}
+                x={tileX(n)}
+                y={ENGINE_Y}
+                width={TILE.w}
+                height={18}
+                text="KV engine"
+                fontSize={11}
+              />
+            </g>
+            <rect
+              className="engine-glow"
+              x={tileX(n) - 2.5}
+              y={ENGINE_Y - 2.5}
+              width={TILE.w + 5}
+              height={23}
+              rx={5}
+              fill="none"
+              stroke="var(--tm-accent)"
+              strokeWidth={2}
+            />
+            {RANGES.map((r) => (
+              <g key={r}>
+                {/* New (not yet applied) log entry: outline; filled once applied. */}
+                <rect
+                  className={r === n ? 'lead-new' : 'fol-new'}
+                  x={cellX(n, NEW_LOG_CELL) + 0.6}
+                  y={cellY(r) + 0.6}
+                  width={LOG_CELL.w - 1.2}
+                  height={LOG_CELL.h - 1.2}
+                  rx={1.5}
+                  fill="var(--tm-surface)"
+                  stroke={REPL}
+                  strokeWidth={1.2}
+                />
+                <rect
+                  className="new-fill"
+                  x={cellX(n, NEW_LOG_CELL)}
+                  y={cellY(r)}
+                  width={LOG_CELL.w}
+                  height={LOG_CELL.h}
+                  rx={1.5}
+                  fill={REPL}
+                />
+              </g>
+            ))}
+          </g>
+        ))}
+        {/* Entries flying from each range's leader to its followers. */}
+        {RANGES.map((r) =>
+          RAFT_NODES.filter((n) => n !== r).map((n) => (
+            <rect
+              key={`${r}-${n}`}
+              className={`fly-${r}-${n}`}
+              x={cellX(r, NEW_LOG_CELL)}
+              y={cellY(r)}
+              width={LOG_CELL.w}
+              height={LOG_CELL.h}
+              rx={1.5}
+              fill={REPL}
+              opacity={0}
+            />
+          )),
+        )}
+
+        {/* kv-plus-raft: the takeaway */}
+        <LayerBlock
+          className="equation"
+          layer={LAYER.storage}
+          x={8}
+          y={9}
+          width={76}
+          height={20}
+          text="KV engine"
+          fontSize={11}
+        />
+        <g fontSize={14} fontWeight={700} fill="var(--tm-text)" textAnchor="middle">
+          <text className="equation" x={92} y={19} dominantBaseline="central">
+            +
+          </text>
+          <text className="equation" x={151} y={19} dominantBaseline="central">
+            =
+          </text>
+        </g>
+        <LayerBlock
+          className="equation"
+          layer={LAYER.replication}
+          x={100}
+          y={9}
+          width={42}
+          height={20}
+          text="Raft"
+          fontSize={11}
+        />
+        <g className="equation">
+          <text x={160} y={17} fontWeight={700} fill="var(--tm-text)">
+            distributed, consistent
+          </text>
+          <text x={160} y={31} fontSize={11} fill="var(--tm-muted)">
+            storage layer, off the shelf
+          </text>
+        </g>
+      </g>
+    </svg>
   );
 }
 
