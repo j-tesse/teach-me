@@ -1061,13 +1061,649 @@ export function ArrowAnimation() {
     </svg>
   );
 }
+// ---------------------------------------------------------------------------
+// Scene 3 — analytical-storage
+// ---------------------------------------------------------------------------
+
+const STORAGE = LAYER.storage.color;
+const BUCKET_TOP = 128;
+const FILE = { y: 133, w: 20, h: 22 };
+/** Centers of the data files already in the bucket, and of the two a later commit adds. */
+const OLD_FILES = [38, 64, 90, 116, 142, 168] as const;
+const NEW_FILES = [232, 258] as const;
+/** Which old file the row-group zoom opens up. */
+const ZOOM_FILE = 2 as const;
+const ZOOM = { x: 50, y: 6, w: 240, h: 112 };
+const CHUNK = { x0: 134, pitch: 62, w: 56, h: 24, y: [42, 72] as const };
+/** min–max stats per row group (rows) × column (id, price). Query: price > 50 skips group 1. */
+const STATS = [
+  ['1–500', '3–41'],
+  ['501–999', '52–97'],
+] as const;
+
+interface MetaNode {
+  cls: string;
+  label: string;
+  cx: number;
+  cy: number;
+  w: number;
+}
+const META_H = 18;
+const S1: MetaNode = { cls: 's1', label: 'snapshot 1', cx: 103, cy: 46, w: 66 };
+const L1: MetaNode = { cls: 'l1', label: 'manifest list', cx: 103, cy: 72, w: 80 };
+const MA: MetaNode = { cls: 'ma', label: 'manifest', cx: 64, cy: 98, w: 60 };
+const MB: MetaNode = { cls: 'mb', label: 'manifest', cx: 142, cy: 98, w: 60 };
+const S2: MetaNode = { cls: 's2', label: 'snapshot 2', cx: 220, cy: 46, w: 66 };
+const L2: MetaNode = { cls: 'l2', label: 'manifest list', cx: 220, cy: 72, w: 80 };
+const MC: MetaNode = { cls: 'mc', label: 'manifest', cx: 245, cy: 98, w: 60 };
+const META_NODES = [S1, L1, MA, MB, S2, L2, MC];
+
+type Pt = readonly [number, number];
+const bottom = (n: MetaNode): Pt => [n.cx, n.cy + META_H / 2];
+const top = (n: MetaNode): Pt => [n.cx, n.cy - META_H / 2];
+const fileTop = (cx: number): Pt => [cx, FILE.y];
+/** Tree edges, grouped by when they are drawn (className). */
+const META_EDGES: readonly (readonly [string, Pt, Pt])[] = [
+  ['edge-sl', bottom(S1), top(L1)],
+  ['edge-lm old-edge', bottom(L1), top(MA)],
+  ['edge-lm old-edge', bottom(L1), top(MB)],
+  ...OLD_FILES.slice(0, 3).map((f) => ['edge-mf', bottom(MA), fileTop(f)] as const),
+  ...OLD_FILES.slice(3).map((f) => ['edge-mf', bottom(MB), fileTop(f)] as const),
+  ...NEW_FILES.map((f) => ['edge-c1', bottom(MC), fileTop(f)] as const),
+  ['edge-c2', bottom(L2), top(MA)],
+  ['edge-c2', bottom(L2), top(MB)],
+  ['edge-c2', bottom(L2), top(MC)],
+  ['edge-c3', bottom(S2), top(L2)],
+];
+
+/** Catalog pointer: pivots at the catalog's bottom edge, swings from snapshot 1 to 2. */
+const CATALOG = { cx: 160, y: 4, w: 70, h: 18 };
+const PIVOT: Pt = [CATALOG.cx, CATALOG.y + CATALOG.h];
+const PTR_LEN = 56;
+const angleTo = ([x, y]: Pt) => (Math.atan2(y - PIVOT[1], x - PIVOT[0]) * 180) / Math.PI;
+const ENGINES = [
+  { label: 'Spark', x: 8, y: 4 },
+  { label: 'Trino', x: 8, y: 28 },
+  { label: 'Flink', x: 256, y: 4 },
+  { label: 'DuckDB', x: 256, y: 28 },
+];
+const ENGINE = { w: 58, h: 18 };
+
+function ParquetFile({ cx, className }: { cx: number; className?: string }) {
+  const x = cx - FILE.w / 2;
+  return (
+    <g className={className}>
+      <rect
+        x={x}
+        y={FILE.y}
+        width={FILE.w}
+        height={FILE.h}
+        rx={2}
+        fill={STORAGE}
+        fillOpacity={TINT_OPACITY}
+        stroke={STORAGE}
+        strokeWidth={1.25}
+      />
+      {[3, 8.25, 13.5].map((dx) => (
+        <rect
+          key={dx}
+          x={x + dx}
+          y={FILE.y + 3}
+          width={3.5}
+          height={FILE.h - 6}
+          rx={1}
+          fill={STORAGE}
+        />
+      ))}
+    </g>
+  );
+}
+
 export function AnalyticalStorageAnimation() {
+  const ref = useSceneTimeline<SVGSVGElement>((tl, segments, { reducedMotion }) => {
+    const at = (seg: string, phrase: string) => phraseTime(segments, seg, phrase);
+    const show = (targets: string | string[], pos: string | number, stagger = 0) =>
+      tl.fromTo(targets, { opacity: 0 }, { opacity: 1, duration: 0.4, stagger }, pos);
+    const hide = (targets: string | string[], pos: string | number) =>
+      tl.to(targets, { opacity: 0, duration: 0.4 }, pos);
+    const draw = (targets: string, pos: string | number, stagger = 0.05) =>
+      tl.fromTo(
+        targets,
+        { strokeDashoffset: 1 },
+        { strokeDashoffset: 0, duration: 0.5, stagger, ease: 'power1.inOut' },
+        pos,
+      );
+    const drop = (targets: string, pos: number | string) =>
+      tl.fromTo(
+        targets,
+        { opacity: 0, y: reducedMotion ? 0 : -40 },
+        { opacity: 1, y: 0, duration: 0.5, stagger: 0.12, ease: 'power2.in' },
+        pos,
+      );
+
+    // object-storage — the bucket; its strengths, then its limits.
+    tl.fromTo(
+      '.bucket',
+      { opacity: 0, y: reducedMotion ? 0 : 10 },
+      { opacity: 1, y: 0, duration: 0.7, ease: 'power2.out' },
+      'object-storage',
+    );
+    show('.os-pro', at('object-storage', 'cheap'));
+    show('.os-con', at('object-storage', 'immutable'));
+
+    // parquet-files — columnar files drop into the bucket.
+    hide(['.os-pro', '.os-con'], 'parquet-files');
+    drop('.old-file', 'parquet-files+=0.2');
+    show('.parquet-note', at('parquet-files', 'columnar'));
+
+    // row-group-stats — zoom into one file: row groups × column chunks with min/max.
+    hide('.parquet-note', 'row-group-stats');
+    show(['.zoom-mark', '.zoom'], 'row-group-stats+=0.2');
+    show('.stat', at('row-group-stats', 'statistics'), 0.1);
+    const check = at('row-group-stats', 'A reader can check');
+    show(['.query', '.check-mark'], check);
+    const skip = at('row-group-stats', 'skip whole chunks');
+    tl.to('.rg-0', { opacity: 0.3, duration: 0.5 }, skip);
+    show('.skip', skip + 0.2);
+    draw('.skip-line', skip + 0.2);
+    show('.newer', at('row-group-stats', 'Newer formats'));
+
+    // not-a-table — just a pile: no atomic commit, schema evolution, or snapshots.
+    hide(['.zoom', '.zoom-mark'], 'not-a-table');
+    show(['.pile', '.pile-head'], 'not-a-table+=0.3');
+    show('.gap-0', at('not-a-table', 'no atomic commit'));
+    drop('.half-file', at('not-a-table', 'half a write'));
+    show('.half-note', at('not-a-table', 'half a write') + 0.4);
+    show('.gap-1', at('not-a-table', 'evolve the schema'));
+    show('.gap-2', at('not-a-table', 'no snapshot'));
+
+    // metadata-tree — snapshot → manifest list → manifests → data files.
+    hide(['.pile', '.pile-head', '.gap', '.half-file', '.half-note'], 'metadata-tree');
+    show('.format-note', at('metadata-tree', 'Apache Iceberg'));
+    show('.s1', at('metadata-tree', 'A snapshot'));
+    const list = at('metadata-tree', 'a manifest list');
+    draw('.edge-sl', list);
+    show('.l1', list + 0.3);
+    const manifests = at('metadata-tree', 'manifests, which');
+    draw('.edge-lm', manifests);
+    show(['.ma', '.mb'], manifests + 0.3, 0.1);
+    draw('.edge-mf', at('metadata-tree', 'list the data files'), 0.06);
+
+    // pointer-swap — catalog points at snapshot 1; a commit writes new files + metadata,
+    // then one atomic pointer swap publishes snapshot 2.
+    hide('.format-note', 'pointer-swap');
+    const ptrFrom = angleTo(top(S1));
+    const ptrTo = angleTo(top(S2));
+    const origin = `${PIVOT[0]} ${PIVOT[1]}`;
+    const catalog = at('pointer-swap', 'A catalog');
+    show('.catalog', catalog);
+    tl.fromTo(
+      '.ptr',
+      { opacity: 0, rotation: ptrFrom, svgOrigin: origin },
+      { opacity: 1, rotation: ptrFrom, svgOrigin: origin, duration: 0.4 },
+      catalog + 0.3,
+    );
+    const commit = at('pointer-swap', 'To commit');
+    drop('.new-file', commit);
+    draw('.edge-c1', commit + 0.6);
+    show('.mc', commit + 0.6);
+    draw('.edge-c2', commit + 1.0);
+    show('.l2', commit + 1.0);
+    draw('.edge-c3', commit + 1.4);
+    show('.s2', commit + 1.4);
+    const swap = at('pointer-swap', 'then swaps');
+    tl.to(
+      '.ptr',
+      {
+        rotation: ptrTo,
+        svgOrigin: origin,
+        duration: reducedMotion ? 0.3 : 1,
+        ease: reducedMotion ? 'none' : 'back.out(1.4)',
+      },
+      swap,
+    ).to(['.s1', '.l1', '.edge-sl', '.old-edge'], { opacity: 0.5, duration: 0.4 }, swap + 0.8);
+    show('.gain-0', at('pointer-swap', 'ACID'));
+    const travel = at('pointer-swap', 'time travel');
+    show('.gain-1', travel);
+    tl.to('.s1', { opacity: 1, duration: 0.3, yoyo: true, repeat: 1 }, travel);
+    show('.gain-2', at('pointer-swap', 'schema evolution'));
+
+    // open-storage — many engines share one table through the catalog; nobody owns it.
+    hide('.gain', 'open-storage');
+    const engines = at('open-storage', 'Several different engines');
+    show('.engine', engines, 0.15);
+    draw('.engine-line', engines + 0.2, 0.15);
+    const owns = at('open-storage', 'none of them owns');
+    hide('.bucket-label', owns);
+    show('.open-label', owns + 0.3);
+  });
+
+  const metaBox = (n: MetaNode) => (
+    <g key={n.cls} className={n.cls}>
+      <rect
+        x={n.cx - n.w / 2}
+        y={n.cy - META_H / 2}
+        width={n.w}
+        height={META_H}
+        rx={4}
+        fill="var(--tm-surface)"
+        stroke="var(--tm-muted)"
+        strokeWidth={1.25}
+      />
+      <rect
+        x={n.cx - n.w / 2}
+        y={n.cy - META_H / 2}
+        width={3}
+        height={META_H}
+        rx={1.5}
+        fill={STORAGE}
+      />
+      <text
+        x={n.cx + 1.5}
+        y={n.cy}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={11}
+        fontWeight={600}
+        fill="var(--tm-text)"
+      >
+        {n.label}
+      </text>
+    </g>
+  );
+  const zoomX = OLD_FILES[ZOOM_FILE] - FILE.w / 2;
+  const chunkX = (c: number) => CHUNK.x0 + c * CHUNK.pitch;
+  const rowY = (r: number) => CHUNK.y[r as 0 | 1];
+
   return (
     <svg
+      ref={ref}
       viewBox="0 0 320 180"
       role="img"
-      aria-label="TODO: Parquet and Iceberg on object storage"
-    />
+      aria-label="Analytical storage kit. At the bottom, an object storage bucket (S3, GCS) holds Parquet files: columnar and compressed, split into row groups whose column chunks keep min–max statistics so readers can skip chunks. A pile of files is not a table, so an Iceberg-style table format adds a metadata tree above them: snapshot, manifest list, manifests, data files. A catalog points to the current snapshot; a commit writes new files and metadata, then atomically swaps the catalog pointer from snapshot 1 to snapshot 2, giving ACID commits, time travel and schema evolution. Engines such as Spark, Trino, Flink and DuckDB all read and write the same open table."
+    >
+      <g aria-hidden="true" fontSize={12}>
+        {/* Object storage bucket */}
+        <g className="bucket">
+          <path
+            d={`M12 ${BUCKET_TOP} H308 L300 176 H20 Z`}
+            fill={STORAGE}
+            fillOpacity={TINT_OPACITY * 0.6}
+            stroke={STORAGE}
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+          />
+          <line
+            x1={10}
+            x2={310}
+            y1={BUCKET_TOP}
+            y2={BUCKET_TOP}
+            stroke={STORAGE}
+            strokeWidth={3}
+            strokeLinecap="round"
+          />
+          <text
+            className="bucket-label"
+            x={160}
+            y={171}
+            textAnchor="middle"
+            fontWeight={600}
+            fill="var(--tm-text)"
+          >
+            Object storage · S3, GCS
+          </text>
+          <text
+            className="open-label"
+            x={160}
+            y={171}
+            textAnchor="middle"
+            fontWeight={600}
+            fill="var(--tm-text)"
+          >
+            One open table · any engine · no owner
+          </text>
+        </g>
+        <g textAnchor="middle" fontSize={13}>
+          <text className="os-pro" x={160} y={70} fill="var(--tm-text)">
+            ✓ cheap · durable · effectively unlimited
+          </text>
+          <text className="os-con" x={160} y={94} fill="var(--tm-text)">
+            ✗ immutable objects · high latency
+          </text>
+        </g>
+
+        {/* Parquet files */}
+        {OLD_FILES.map((cx) => (
+          <ParquetFile key={cx} cx={cx} className="old-file" />
+        ))}
+        <text className="parquet-note" x={160} y={116} textAnchor="middle" fill="var(--tm-text)">
+          <tspan fontWeight={700}>Apache Parquet</tspan>
+          <tspan fill="var(--tm-muted)"> · columnar · compressed</tspan>
+        </text>
+
+        {/* Zoom into one file: row groups × column chunks with min–max stats */}
+        <g className="zoom-mark">
+          <rect
+            x={zoomX - 2.5}
+            y={FILE.y - 2.5}
+            width={FILE.w + 5}
+            height={FILE.h + 5}
+            rx={3}
+            fill="none"
+            stroke="var(--tm-accent)"
+            strokeWidth={1.5}
+          />
+          {(
+            [
+              [zoomX, ZOOM.x],
+              [zoomX + FILE.w, ZOOM.x + ZOOM.w],
+            ] as const
+          ).map(([fx, px]) => (
+            <line
+              key={px}
+              x1={fx}
+              y1={FILE.y - 2.5}
+              x2={px}
+              y2={ZOOM.y + ZOOM.h}
+              stroke="var(--tm-accent)"
+              strokeOpacity={0.6}
+              strokeDasharray="3 2"
+            />
+          ))}
+        </g>
+        <g className="zoom">
+          <rect
+            x={ZOOM.x}
+            y={ZOOM.y}
+            width={ZOOM.w}
+            height={ZOOM.h}
+            rx={6}
+            fill="var(--tm-surface)"
+            stroke="var(--tm-border)"
+            strokeWidth={1.25}
+          />
+          <text x={60} y={22} fontWeight={700} fill="var(--tm-text)">
+            data-{ZOOM_FILE + 1}.parquet
+          </text>
+          <g className="query">
+            <text
+              x={280}
+              y={22}
+              textAnchor="end"
+              fontSize={11}
+              fontFamily="ui-monospace, monospace"
+              fontWeight={700}
+              fill="var(--tm-accent)"
+            >
+              WHERE price &gt; 50
+            </text>
+          </g>
+          <g fontSize={11} fontWeight={600} fill="var(--tm-muted)">
+            <text className="stat" x={60} y={36}>
+              min–max
+            </text>
+            {['id', 'price'].map((c, i) => (
+              <text key={c} x={chunkX(i) + CHUNK.w / 2} y={36} textAnchor="middle">
+                {c}
+              </text>
+            ))}
+          </g>
+          {STATS.map((row, r) => (
+            <g key={r} className={`rg-${r}`}>
+              <text
+                x={60}
+                y={rowY(r) + CHUNK.h / 2}
+                dominantBaseline="central"
+                fontSize={11}
+                fill="var(--tm-text)"
+              >
+                row group {r + 1}
+              </text>
+              {row.map((v, c) => (
+                <g key={c}>
+                  <rect
+                    x={chunkX(c)}
+                    y={rowY(r)}
+                    width={CHUNK.w}
+                    height={CHUNK.h}
+                    rx={3}
+                    fill={STORAGE}
+                    fillOpacity={TINT_OPACITY}
+                    stroke={STORAGE}
+                    strokeWidth={1.25}
+                  />
+                  <text
+                    className="stat"
+                    x={chunkX(c) + CHUNK.w / 2}
+                    y={rowY(r) + CHUNK.h / 2}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={11}
+                    fontFamily="ui-monospace, monospace"
+                    fill="var(--tm-text)"
+                  >
+                    {v}
+                  </text>
+                </g>
+              ))}
+            </g>
+          ))}
+          <rect
+            className="check-mark"
+            x={chunkX(1) - 3}
+            y={rowY(0) - 3}
+            width={CHUNK.w + 6}
+            height={CHUNK.h + 6}
+            rx={5}
+            fill="none"
+            stroke="var(--tm-accent)"
+            strokeWidth={2}
+          />
+          <line
+            className="skip-line"
+            x1={chunkX(0) - 2}
+            x2={chunkX(1) + CHUNK.w + 2}
+            y1={rowY(0) + CHUNK.h / 2}
+            y2={rowY(0) + CHUNK.h / 2}
+            pathLength={1}
+            strokeDasharray="1 1"
+            stroke="var(--tm-text)"
+            strokeWidth={1.5}
+          />
+          <text
+            className="skip"
+            x={chunkX(1) + CHUNK.w + 8}
+            y={rowY(0) + CHUNK.h / 2}
+            dominantBaseline="central"
+            fontSize={11}
+            fontWeight={700}
+            fill="var(--tm-text)"
+          >
+            skip
+          </text>
+          <text
+            className="newer"
+            x={170}
+            y={110}
+            textAnchor="middle"
+            fontSize={11}
+            fill="var(--tm-muted)"
+          >
+            newer formats: Lance · Vortex
+          </text>
+        </g>
+
+        {/* Not a table */}
+        <rect
+          className="pile"
+          x={OLD_FILES[0] - FILE.w / 2 - 6}
+          y={FILE.y - 4}
+          width={OLD_FILES[5] - OLD_FILES[0] + FILE.w + 12}
+          height={FILE.h + 8}
+          rx={6}
+          fill="none"
+          stroke="var(--tm-text)"
+          strokeDasharray="4 3"
+        />
+        <text
+          className="pile-head"
+          x={160}
+          y={28}
+          textAnchor="middle"
+          fontSize={13}
+          fontWeight={700}
+          fill="var(--tm-text)"
+        >
+          A pile of files isn’t a table
+        </text>
+        <g fontSize={13} fill="var(--tm-text)">
+          {['✗ no atomic commit', '✗ no schema evolution', '✗ no snapshots'].map((t, i) => (
+            <text key={t} className={`gap gap-${i}`} x={104} y={54 + i * 22}>
+              {t}
+            </text>
+          ))}
+        </g>
+        <ParquetFile cx={NEW_FILES[0]} className="half-file" />
+        <g className="half-file">
+          <rect
+            x={NEW_FILES[1] - FILE.w / 2}
+            y={FILE.y}
+            width={FILE.w}
+            height={FILE.h}
+            rx={2}
+            fill="none"
+            stroke="var(--tm-muted)"
+            strokeDasharray="3 2"
+          />
+          <text
+            x={NEW_FILES[1]}
+            y={FILE.y + FILE.h / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="var(--tm-muted)"
+          >
+            ?
+          </text>
+        </g>
+        <text
+          className="half-note"
+          x={245}
+          y={124}
+          textAnchor="middle"
+          fontSize={11}
+          fill="var(--tm-muted)"
+        >
+          half a write
+        </text>
+
+        {/* Table format: metadata tree, catalog pointer, commit */}
+        <g fontSize={11} textAnchor="end" className="format-note">
+          <text x={312} y={14} fontSize={12} fontWeight={700} fill="var(--tm-text)">
+            Table format
+          </text>
+          <text x={312} y={28} fill="var(--tm-muted)">
+            Iceberg · Delta Lake · Hudi
+          </text>
+        </g>
+        {META_EDGES.map(([cls, [x1, y1], [x2, y2]], i) => (
+          <line
+            key={i}
+            className={cls}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            pathLength={1}
+            strokeDasharray="1 1"
+            stroke="var(--tm-muted)"
+            strokeWidth={1}
+          />
+        ))}
+        {NEW_FILES.map((cx) => (
+          <ParquetFile key={cx} cx={cx} className="new-file" />
+        ))}
+        {META_NODES.map(metaBox)}
+
+        <g className="catalog">
+          <rect
+            x={CATALOG.cx - CATALOG.w / 2}
+            y={CATALOG.y}
+            width={CATALOG.w}
+            height={CATALOG.h}
+            rx={4}
+            fill="var(--tm-surface)"
+            stroke="var(--tm-accent)"
+            strokeWidth={1.5}
+          />
+          <text
+            x={CATALOG.cx}
+            y={CATALOG.y + CATALOG.h / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontWeight={700}
+            fill="var(--tm-text)"
+          >
+            catalog
+          </text>
+        </g>
+        <g className="ptr">
+          <line
+            x1={PIVOT[0]}
+            y1={PIVOT[1]}
+            x2={PIVOT[0] + PTR_LEN - 6}
+            y2={PIVOT[1]}
+            stroke="var(--tm-accent)"
+            strokeWidth={2}
+            strokeLinecap="round"
+          />
+          <path d={`M${PIVOT[0] + PTR_LEN} ${PIVOT[1]} l-8 -4.5 v9 z`} fill="var(--tm-accent)" />
+          <circle cx={PIVOT[0]} cy={PIVOT[1]} r={2.5} fill="var(--tm-accent)" />
+        </g>
+        <g fill="var(--tm-text)">
+          <text className="gain gain-0" x={8} y={14}>
+            ✓ ACID commits
+          </text>
+          <text className="gain gain-1" x={8} y={29}>
+            ✓ time travel
+          </text>
+          <text className="gain gain-2" x={312} y={14} textAnchor="end">
+            ✓ schema evolution
+          </text>
+        </g>
+
+        {/* Many engines, one table */}
+        {ENGINES.map(({ label, x, y }) => {
+          const left = x < CATALOG.cx;
+          const ex = left ? x + ENGINE.w : x;
+          const cx = left ? CATALOG.cx - CATALOG.w / 2 : CATALOG.cx + CATALOG.w / 2;
+          return (
+            <g key={label}>
+              <line
+                className="engine-line"
+                x1={ex}
+                y1={y + ENGINE.h / 2}
+                x2={cx}
+                y2={CATALOG.y + CATALOG.h / 2}
+                pathLength={1}
+                strokeDasharray="1 1"
+                stroke={LAYER.execution.color}
+                strokeWidth={1.25}
+              />
+              <LayerBlock
+                className="engine"
+                layer={LAYER.execution}
+                x={x}
+                y={y}
+                width={ENGINE.w}
+                height={ENGINE.h}
+                text={label}
+                fontSize={11}
+              />
+            </g>
+          );
+        })}
+      </g>
+    </svg>
   );
 }
 
