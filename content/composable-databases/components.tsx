@@ -2601,8 +2601,835 @@ export function TransactionalStorageAnimation() {
   );
 }
 
+// --- Scene 5: query-engine ---------------------------------------------------------
+// One horizontal "world": the parser station (SQL → AST) at x 0–172, then the plan
+// station and the engine. At optimize-pushdown the world pans left by QE_PAN, so the
+// final frame holds plan + Substrait hand-off + engine. Coordinates right of the parser
+// are written in final-frame screen units and shifted by `qeX`.
+const QE_PAN = 170;
+const qeX = (screenX: number) => QE_PAN + screenX;
+const QE_SQL_COLOR = LAYER.sql.color;
+const QE_OPT_COLOR = LAYER.optimizer.color;
+const QE_EXEC_COLOR = LAYER.execution.color;
+const QE_IFACE_COLOR = LAYER.interface.color;
+
+const QE_SQL = [
+  'SELECT city, count(*)',
+  'FROM orders o',
+  'JOIN users u',
+  '  ON o.uid = u.id',
+  'WHERE o.amt > 50',
+  'GROUP BY city',
+] as const;
+const QE_KEYWORDS = /(SELECT|FROM|JOIN|ON|WHERE|GROUP BY)/;
+const QE_CARD = { x: 6, y: 30, w: 160, h: 90, textX: 14, lineY0: 44, pitch: 14, charW: 6.6 };
+/** Center of a token in the SQL card (line, column, length). */
+const qeToken = (line: number, col: number, len: number): Pt => [
+  QE_CARD.textX + (col + len / 2) * QE_CARD.charW,
+  QE_CARD.lineY0 + line * QE_CARD.pitch,
+];
+
+interface QeAstNode {
+  cls: string;
+  label: string;
+  cx: number;
+  cy: number;
+  w: number;
+  /** Where the node starts: its token in the SQL text. */
+  from: Pt;
+}
+const QE_AST_H = 16;
+const QE_AST: readonly QeAstNode[] = [
+  { cls: 'select', label: 'SELECT', cx: 84, cy: 40, w: 52, from: qeToken(0, 0, 6) },
+  { cls: 'from', label: 'FROM', cx: 26, cy: 74, w: 42, from: qeToken(1, 0, 4) },
+  { cls: 'where', label: 'WHERE', cx: 80, cy: 74, w: 48, from: qeToken(4, 0, 5) },
+  { cls: 'group', label: 'GROUP BY', cx: 136, cy: 74, w: 60, from: qeToken(5, 0, 8) },
+  { cls: 'join', label: 'JOIN', cx: 26, cy: 106, w: 40, from: qeToken(2, 0, 4) },
+  { cls: 'orders', label: 'orders', cx: 24, cy: 136, w: 46, from: qeToken(1, 5, 6) },
+  { cls: 'users', label: 'users', cx: 76, cy: 136, w: 42, from: qeToken(2, 5, 5) },
+];
+function qeFind<T extends { cls: string }>(nodes: readonly T[], cls: string): T {
+  const n = nodes.find((x) => x.cls === cls);
+  if (!n) throw new Error(`query-engine: no node ${cls}`);
+  return n;
+}
+const qeAst = (cls: string) => qeFind(QE_AST, cls);
+const QE_AST_EDGES = [
+  ['select', 'from'],
+  ['select', 'where'],
+  ['select', 'group'],
+  ['from', 'join'],
+  ['join', 'orders'],
+  ['join', 'users'],
+] as const;
+
+interface QePlanNode {
+  cls: string;
+  label: string;
+  w: number;
+  /** Logical-plan position (final-frame screen coords). */
+  at: Pt;
+  /** Position after the optimizer (if it moves). */
+  opt?: Pt;
+  /** AST node it grows out of. */
+  ast: string;
+}
+const QE_PLAN_H = 18;
+const QE_PLAN: readonly QePlanNode[] = [
+  { cls: 'scan-o', label: 'Scan', w: 44, at: [34, 133], ast: 'orders' },
+  { cls: 'scan-u', label: 'Scan', w: 44, at: [92, 133], ast: 'users' },
+  { cls: 'filter', label: 'Filter', w: 48, at: [63, 77], opt: [34, 105], ast: 'where' },
+  { cls: 'join', label: 'Join', w: 44, at: [63, 105], opt: [63, 77], ast: 'join' },
+  { cls: 'agg', label: 'Aggregate', w: 66, at: [63, 49], ast: 'group' },
+];
+const QE_ROW = { r1: 49, r2: 77, r3: 105, r4: 133 } as const;
+const qeTopY = (cy: number) => cy - QE_PLAN_H / 2;
+const qeBotY = (cy: number) => cy + QE_PLAN_H / 2;
+/** Plan edges as [x1, y1, x2, y2] (screen coords), before and after pushdown. */
+const QE_EDGES_LOGICAL = [
+  [63, qeBotY(QE_ROW.r1), 63, qeTopY(QE_ROW.r2)],
+  [63, qeBotY(QE_ROW.r2), 63, qeTopY(QE_ROW.r3)],
+  [63, qeBotY(QE_ROW.r3), 34, qeTopY(QE_ROW.r4)],
+  [63, qeBotY(QE_ROW.r3), 92, qeTopY(QE_ROW.r4)],
+] as const;
+const QE_EDGES_OPT = [
+  [63, qeBotY(QE_ROW.r1), 63, qeTopY(QE_ROW.r2)],
+  [63, qeBotY(QE_ROW.r2), 34, qeTopY(QE_ROW.r3)],
+  [63, qeBotY(QE_ROW.r2), 92, qeTopY(QE_ROW.r4)],
+  [34, qeBotY(QE_ROW.r3), 34, qeTopY(QE_ROW.r4)],
+] as const;
+/** Scanned tables and their columns; `false` = pruned (nobody reads it). */
+const QE_TABLES = [
+  { name: 'orders', cx: 34, cols: [true, false, true, false] },
+  { name: 'users', cx: 92, cols: [true, true, false, false] },
+] as const;
+const QE_COL = { w: 5, h: 10, gap: 2, y: 160 };
+
+const QE_RULES = { x: 150, y: 32, w: 166, h: 140, textX: 162 };
+const QE_ENGINE = { x: 150, y: 40, w: 166, h: 114 };
+const QE_OPS = ['HashAgg', 'HashJoin', 'Filter', 'Scan'] as const;
+const QE_OP = { x: 160, y0: 62, pitch: 22, w: 58, h: 16 };
+const QE_LIBS = [
+  ['DataFusion', 'Rust'],
+  ['Velox', 'C++ · Meta'],
+  ['DuckDB', 'embedded'],
+] as const;
+const QE_LIB = { x: 248, y0: 72, pitch: 28 };
+const QE_LANE = { x: 227, bottom: 136, top: 60, rest: [66, 94, 122] as const };
+const QE_BATCH = 12;
+const QE_STREAM = [0, 1, 2] as const;
+const QE_PLUG_X = 233;
+const QE_HAND = { x1: 123, x2: 147, y: 98 };
+
+/** Envelope glyph (Substrait plan), 14×10, top-left at the origin. */
+function QeEnvelope() {
+  return (
+    <g>
+      <rect
+        width={14}
+        height={10}
+        rx={1.5}
+        fill="var(--tm-surface)"
+        stroke="var(--tm-text)"
+        strokeWidth={1.25}
+      />
+      <path d="M0.8 0.8 L7 5.6 L13.2 0.8" fill="none" stroke="var(--tm-text)" strokeWidth={1.25} />
+    </g>
+  );
+}
+
 export function QueryEngineAnimation() {
-  return <svg viewBox="0 0 320 180" role="img" aria-label="TODO: SQL text to results pipeline" />;
+  const ref = useSceneTimeline<SVGSVGElement>((tl, segments, { reducedMotion }) => {
+    const at = (seg: string, phrase: string) => phraseTime(segments, seg, phrase);
+    const segEnd = (seg: string) => {
+      const s = segments.find((x) => x.id === seg);
+      return s ? s.start + s.duration : 0;
+    };
+    /** Clamp a cue so a tween of `dur` still finishes inside its segment. */
+    const within = (seg: string, t: number, dur = 0.5) => Math.min(t, segEnd(seg) - dur);
+    const show = (targets: string | string[], pos: string | number, stagger = 0) =>
+      tl.fromTo(targets, { opacity: 0 }, { opacity: 1, duration: 0.4, stagger }, pos);
+    const hide = (targets: string | string[], pos: string | number) =>
+      tl.to(targets, { opacity: 0, duration: 0.4 }, pos);
+
+    // parse-ast — the SQL text breaks apart into a syntax tree: each AST node starts
+    // on its token in the text.
+    show(['.qe-a-head', '.qe-card'], 'parse-ast');
+    const parse = within('parse-ast', at('parse-ast', 'turns SQL text into'), 2);
+    QE_AST.forEach((n, i) => {
+      tl.fromTo(
+        `.qe-ast-${n.cls}`,
+        { opacity: 0, x: n.from[0] - n.cx, y: n.from[1] - n.cy },
+        { opacity: 1, x: 0, y: 0, duration: 0.9, ease: 'power2.inOut' },
+        parse + 0.3 + i * 0.06,
+      );
+    });
+    tl.to('.qe-sql-text', { opacity: 0.25, duration: 0.3 }, parse);
+    hide('.qe-card', parse + 0.9);
+    show('.qe-ast-edge', parse + 1.3);
+    show('.qe-a-lib1', within('parse-ast', at('parse-ast', 'Rust sqlparser')));
+    show('.qe-a-lib2', within('parse-ast', at('parse-ast', 'parsers from DuckDB')));
+    const dialect = within('parse-ast', at('parse-ast', 'different dialect'), 1.4);
+    show('.qe-dialect', dialect);
+    tl.to('.qe-dialect-pg', { opacity: 0, duration: 0.3 }, dialect + 0.8);
+    tl.fromTo('.qe-dialect-my', { opacity: 0 }, { opacity: 1, duration: 0.3 }, dialect + 0.9);
+
+    // logical-plan — plan operators grow out of their AST nodes, in narration order.
+    show('.qe-b-head', 'logical-plan');
+    const cue: Record<string, string> = {
+      'scan-o': 'scan',
+      'scan-u': 'scan',
+      filter: 'filter',
+      join: 'join',
+      agg: 'aggregate',
+    };
+    QE_PLAN.forEach((n) => {
+      const src = qeAst(n.ast);
+      const t = within('logical-plan', at('logical-plan', cue[n.cls] ?? 'scan'), 1.4);
+      tl.fromTo(
+        `.qe-plan-${n.cls}`,
+        { opacity: 0, x: src.cx - qeX(n.at[0]), y: src.cy - n.at[1] },
+        { opacity: 1, x: 0, y: 0, duration: 0.8, ease: 'power2.inOut' },
+        t,
+      );
+    });
+    show('.qe-table', within('logical-plan', at('logical-plan', 'scan') + 0.6, 0.9));
+    show('.qe-edge-logical', within('logical-plan', at('logical-plan', 'aggregate') + 0.8));
+
+    // optimize-pushdown — pan to plan + rules; the filter swaps below the join,
+    // unread columns are pruned, join order is a cost-based choice.
+    tl.fromTo(
+      '.qe-world',
+      { x: 0 },
+      { x: -QE_PAN, duration: 1.1, ease: 'power2.inOut' },
+      'optimize-pushdown',
+    );
+    tl.to('.qe-a', { opacity: 0, duration: 0.01 }, 'optimize-pushdown+=1.1');
+    show('.qe-rules', 'optimize-pushdown+=0.8');
+    show('.qe-rule-head1', at('optimize-pushdown', 'Rule-based'));
+    const push = at('optimize-pushdown', 'pushing a filter');
+    show('.qe-rule-push', push);
+    hide('.qe-edge-logical', push);
+    const filter = qeFind(QE_PLAN, 'filter');
+    const join = qeFind(QE_PLAN, 'join');
+    const off = (n: QePlanNode) => ({
+      x: (n.opt?.[0] ?? n.at[0]) - n.at[0],
+      y: (n.opt?.[1] ?? n.at[1]) - n.at[1],
+    });
+    // Filter goes straight down-left; the join arcs out to the right so they never overlap.
+    tl.to('.qe-plan-filter', { ...off(filter), duration: 1, ease: 'power1.inOut' }, push + 0.3);
+    tl.to(
+      '.qe-plan-join',
+      {
+        keyframes: [
+          { x: 37, y: off(join).y / 2, duration: 0.5, ease: 'power1.out' },
+          { x: 0, y: off(join).y, duration: 0.5, ease: 'power1.in' },
+        ],
+      },
+      push + 0.3,
+    );
+    show('.qe-edge-opt', push + 1.3);
+    const prune = at('optimize-pushdown', 'pruning columns');
+    show('.qe-rule-prune', prune);
+    tl.to('.qe-pruned', { opacity: 0.2, duration: 0.5, stagger: 0.1 }, prune + 0.3);
+    show('.qe-rule-head2', at('optimize-pushdown', 'cost-based choices'));
+    const order = at('optimize-pushdown', 'join order');
+    show('.qe-rule-join', order);
+    tl.fromTo(
+      '.qe-join-ring',
+      { opacity: 0 },
+      { opacity: 1, duration: 0.35, yoyo: true, repeat: 1 },
+      order,
+    );
+    show('.qe-rule-libs', at('optimize-pushdown', 'Calcite and DataFusion'));
+    show('.qe-rule-own', within('optimize-pushdown', at('optimize-pushdown', 'extend them')));
+
+    // substrait — the plan is wrapped in a Substrait envelope and handed to "any engine".
+    hide('.qe-rules', 'substrait');
+    show(['.qe-env-frame', '.qe-env-tab'], at('substrait', 'there is Substrait'));
+    show('.qe-placeholder', at('substrait', 'cross-language'));
+    const hand = within('substrait', at('substrait', 'A frontend from one project'), 1.2);
+    tl.fromTo(
+      '.qe-hand-arrow',
+      { strokeDashoffset: 1 },
+      { strokeDashoffset: 0, duration: 0.5 },
+      hand,
+    );
+    show('.qe-hand-head', hand + 0.4);
+    tl.fromTo(
+      '.qe-env-icon',
+      { opacity: 0, x: reducedMotion ? 0 : -16 },
+      { opacity: 1, x: 0, duration: 0.7, ease: 'power2.out' },
+      hand,
+    );
+
+    // execute-batches — the engine replaces the placeholder; Arrow batches stream up
+    // through its operators from your storage (the table provider).
+    hide('.qe-placeholder', 'execute-batches');
+    show('.qe-engine', 'execute-batches+=0.2');
+    show(['.qe-op-3', '.qe-op-2', '.qe-op-1', '.qe-op-0'], 'execute-batches+=0.5', 0.15);
+    show('.qe-op-link', 'execute-batches+=1.1');
+    show('.qe-lib-0', at('execute-batches', 'Apache DataFusion'));
+    show('.qe-lib-1', at('execute-batches', 'Velox'));
+    show('.qe-lib-2', at('execute-batches', 'DuckDB'));
+    const provider = within('execute-batches', at('execute-batches', 'plug in your own'), 0.6);
+    tl.fromTo(
+      '.qe-provider',
+      { opacity: 0, y: reducedMotion ? 0 : 12 },
+      { opacity: 1, y: 0, duration: 0.5 },
+      provider,
+    );
+    const streamStart = at('execute-batches', 'columnar batches');
+    const streamEnd = segEnd('execute-batches') - 0.5;
+    const travel = 1.6;
+    const period = 1.8;
+    let rest = streamStart;
+    if (!reducedMotion) {
+      QE_STREAM.forEach((b) => {
+        for (let t = streamStart + b * 0.6; t + travel <= streamEnd; t += period) {
+          const el = `.qe-stream-${b}`;
+          tl.fromTo(
+            el,
+            { y: 0 },
+            { y: QE_LANE.top - QE_LANE.bottom, duration: travel, ease: 'none' },
+            t,
+          );
+          tl.fromTo(el, { opacity: 0 }, { opacity: 1, duration: 0.25 }, t);
+          tl.to(el, { opacity: 0, duration: 0.25 }, t + travel - 0.25);
+          rest = Math.max(rest, t + travel - 0.25);
+        }
+      });
+    }
+    show('.qe-batch-rest', Math.min(rest, streamEnd), 0.12);
+
+    // wire-protocol — a client protocol plugs in on top; Flight SQL returns batches.
+    const pg = at('wire-protocol', 'Implement the Postgres');
+    tl.fromTo(
+      '.qe-iface',
+      { opacity: 0, y: reducedMotion ? 0 : -22 },
+      { opacity: 1, y: 0, duration: 0.6, ease: 'power2.out' },
+      pg,
+    );
+    show('.qe-plug', pg + 0.5);
+    show('.qe-flight', at('wire-protocol', 'Arrow Flight SQL'));
+    if (!reducedMotion) {
+      const up = within('wire-protocol', at('wire-protocol', 'fast columnar'), 1.3);
+      tl.fromTo('.qe-result', { opacity: 0, y: 0 }, { opacity: 1, y: 0, duration: 0.2 }, up);
+      tl.to('.qe-result', { y: -40, duration: 1, ease: 'power1.in' }, up + 0.2);
+      tl.to('.qe-result', { opacity: 0, duration: 0.2 }, up + 1);
+    }
+  });
+
+  const engineRight = QE_ENGINE.x + QE_ENGINE.w;
+
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 0 320 180"
+      role="img"
+      aria-label="Query engine pipeline. A parser (sqlparser-rs, Apache Calcite, or the DuckDB and Postgres parsers; the dialect is configuration) turns SQL text into a syntax tree. The tree becomes a logical plan: scan, filter, join, aggregate. An optimizer rewrites it: predicate pushdown moves the filter below the join onto the orders scan, projection pruning drops unread columns, and join order is a cost-based choice; Calcite and DataFusion ship these as extensible libraries. Final frame: the optimized plan (Aggregate over Join; Join over Filter over Scan orders, and Scan users) wrapped in a Substrait envelope and handed to an execution engine (DataFusion in Rust, Velox in C++, or embedded DuckDB) whose operators — Scan, Filter, HashJoin, HashAgg — process Arrow batches streaming up from your storage, plugged in as a table provider. On top, a client protocol plugs in: the Postgres wire protocol or Arrow Flight SQL."
+    >
+      <g className="qe-world" aria-hidden="true" fontSize={11}>
+        {/* Station A: SQL parser */}
+        <g className="qe-a">
+          <LayerBlock
+            className="qe-a-head"
+            layer={LAYER.sql}
+            x={6}
+            y={2}
+            width={82}
+            height={16}
+            fontSize={11}
+          />
+          <g className="qe-dialect">
+            <text x={137} y={119} textAnchor="middle" fill="var(--tm-muted)">
+              dialect
+            </text>
+            <rect
+              x={104}
+              y={128}
+              width={66}
+              height={16}
+              rx={8}
+              fill="var(--tm-surface)"
+              stroke="var(--tm-muted)"
+              strokeWidth={1}
+            />
+            {[
+              ['qe-dialect-pg', 'PG ▾'],
+              ['qe-dialect-my', 'MySQL ▾'],
+            ].map(([cls, label]) => (
+              <text
+                key={cls}
+                className={cls}
+                x={137}
+                y={136}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontWeight={600}
+                fill="var(--tm-text)"
+              >
+                {label}
+              </text>
+            ))}
+          </g>
+          <g className="qe-card">
+            <rect
+              x={QE_CARD.x}
+              y={QE_CARD.y}
+              width={QE_CARD.w}
+              height={QE_CARD.h}
+              rx={6}
+              fill="var(--tm-surface)"
+              stroke="var(--tm-border)"
+              strokeWidth={1.25}
+            />
+            <text className="qe-sql-text" fontFamily={MONO_FONT} fill="var(--tm-text)">
+              {QE_SQL.map((line, i) => (
+                <tspan
+                  key={line}
+                  x={QE_CARD.textX}
+                  y={QE_CARD.lineY0 + i * QE_CARD.pitch}
+                  dominantBaseline="central"
+                  xmlSpace="preserve"
+                >
+                  {line.split(QE_KEYWORDS).map((part, j) =>
+                    QE_KEYWORDS.test(part) ? (
+                      <tspan key={j} fontWeight={700} fill={QE_SQL_COLOR}>
+                        {part}
+                      </tspan>
+                    ) : (
+                      part
+                    ),
+                  )}
+                </tspan>
+              ))}
+            </text>
+          </g>
+          {QE_AST_EDGES.map(([a, b]) => {
+            const p = qeAst(a);
+            const c = qeAst(b);
+            return (
+              <line
+                key={`${a}-${b}`}
+                className="qe-ast-edge"
+                x1={p.cx}
+                y1={p.cy + QE_AST_H / 2}
+                x2={c.cx}
+                y2={c.cy - QE_AST_H / 2}
+                stroke="var(--tm-muted)"
+                strokeWidth={1.25}
+              />
+            );
+          })}
+          {QE_AST.map((n) => (
+            <g key={n.cls} transform={`translate(${n.cx} ${n.cy})`}>
+              <g className={`qe-ast-${n.cls}`}>
+                <rect
+                  x={-n.w / 2}
+                  y={-QE_AST_H / 2}
+                  width={n.w}
+                  height={QE_AST_H}
+                  rx={QE_AST_H / 2}
+                  fill={QE_SQL_COLOR}
+                  fillOpacity={TINT_OPACITY}
+                  stroke={QE_SQL_COLOR}
+                  strokeWidth={1.25}
+                />
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontFamily={MONO_FONT}
+                  fill="var(--tm-text)"
+                >
+                  {n.label}
+                </text>
+              </g>
+            </g>
+          ))}
+          <text className="qe-a-lib1" x={6} y={163} fill="var(--tm-muted)">
+            sqlparser-rs · Apache Calcite
+          </text>
+          <text className="qe-a-lib2" x={6} y={176} fill="var(--tm-muted)">
+            DuckDB &amp; Postgres parsers
+          </text>
+        </g>
+
+        {/* Station B: logical plan + optimizer (screen coords shifted by QE_PAN) */}
+        <g transform={`translate(${QE_PAN} 0)`}>
+          <LayerBlock
+            className="qe-b-head"
+            layer={LAYER.optimizer}
+            x={6}
+            y={2}
+            width={114}
+            height={16}
+            text="Plan + optimizer"
+            fontSize={11}
+          />
+          <rect
+            className="qe-env-frame"
+            x={4}
+            y={30}
+            width={118}
+            height={146}
+            rx={8}
+            fill="none"
+            stroke="var(--tm-text)"
+            strokeWidth={1.25}
+            strokeDasharray="5 3"
+          />
+          <g className="qe-env-tab">
+            <rect
+              x={10}
+              y={24}
+              width={76}
+              height={13}
+              rx={4}
+              fill="var(--tm-surface)"
+              stroke="var(--tm-text)"
+              strokeWidth={1.25}
+            />
+            <g transform="translate(15 27.25) scale(0.65)">
+              <QeEnvelope />
+            </g>
+            <text x={29} y={30.5} dominantBaseline="central" fontWeight={700} fill="var(--tm-text)">
+              Substrait
+            </text>
+          </g>
+          {[
+            ['qe-edge-logical', QE_EDGES_LOGICAL],
+            ['qe-edge-opt', QE_EDGES_OPT],
+          ].map(([cls, edges]) =>
+            (edges as typeof QE_EDGES_OPT).map(([x1, y1, x2, y2]) => (
+              <line
+                key={`${String(cls)}-${x1}-${y1}-${x2}-${y2}`}
+                className={String(cls)}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="var(--tm-muted)"
+                strokeWidth={1.25}
+              />
+            )),
+          )}
+          <rect
+            className="qe-join-ring"
+            x={63 - 22 - 4}
+            y={QE_ROW.r2 - QE_PLAN_H / 2 - 4}
+            width={44 + 8}
+            height={QE_PLAN_H + 8}
+            rx={7}
+            fill="none"
+            stroke={QE_OPT_COLOR}
+            strokeWidth={2}
+          />
+          {QE_PLAN.map((n) => (
+            <g key={n.cls} transform={`translate(${n.at[0]} ${n.at[1]})`}>
+              <g className={`qe-plan-${n.cls}`}>
+                <rect
+                  x={-n.w / 2}
+                  y={-QE_PLAN_H / 2}
+                  width={n.w}
+                  height={QE_PLAN_H}
+                  rx={4}
+                  fill="var(--tm-surface)"
+                />
+                <rect
+                  x={-n.w / 2}
+                  y={-QE_PLAN_H / 2}
+                  width={n.w}
+                  height={QE_PLAN_H}
+                  rx={4}
+                  fill={QE_OPT_COLOR}
+                  fillOpacity={TINT_OPACITY}
+                  stroke={QE_OPT_COLOR}
+                  strokeWidth={1.5}
+                />
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontWeight={600}
+                  fill="var(--tm-text)"
+                >
+                  {n.label}
+                </text>
+              </g>
+            </g>
+          ))}
+          {QE_TABLES.map((t) => {
+            const stripW = t.cols.length * (QE_COL.w + QE_COL.gap) - QE_COL.gap;
+            return (
+              <g key={t.name} className="qe-table">
+                <text
+                  x={t.cx}
+                  y={152}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontFamily={MONO_FONT}
+                  fill="var(--tm-muted)"
+                >
+                  {t.name}
+                </text>
+                {t.cols.map((keep, i) => (
+                  <rect
+                    key={i}
+                    className={keep ? undefined : 'qe-pruned'}
+                    x={t.cx - stripW / 2 + i * (QE_COL.w + QE_COL.gap)}
+                    y={QE_COL.y}
+                    width={QE_COL.w}
+                    height={QE_COL.h}
+                    rx={1}
+                    fill="var(--tm-muted)"
+                  />
+                ))}
+              </g>
+            );
+          })}
+
+          {/* Optimizer rules panel (shown during optimize-pushdown only) */}
+          <g className="qe-rules">
+            <rect
+              x={QE_RULES.x}
+              y={QE_RULES.y}
+              width={QE_RULES.w}
+              height={QE_RULES.h}
+              rx={6}
+              fill={QE_OPT_COLOR}
+              fillOpacity={0.08}
+              stroke={QE_OPT_COLOR}
+              strokeWidth={1.25}
+            />
+            {(
+              [
+                ['qe-rule-head1', 50, 'Rule-based rewrites', 'head'],
+                ['qe-rule-push', 67, '✓ predicate pushdown', 'item'],
+                ['qe-rule-prune', 83, '✓ projection pruning', 'item'],
+                ['qe-rule-head2', 106, 'Cost-based choices', 'head'],
+                ['qe-rule-join', 123, '✓ join order', 'item'],
+                ['qe-rule-libs', 148, 'Calcite · DataFusion', 'note'],
+                ['qe-rule-own', 162, '+ your own rules', 'note'],
+              ] as const
+            ).map(([cls, y, label, kind]) => (
+              <text
+                key={cls}
+                className={cls}
+                x={QE_RULES.textX}
+                y={y}
+                fontWeight={kind === 'head' ? 700 : 400}
+                fill={kind === 'note' ? 'var(--tm-muted)' : 'var(--tm-text)'}
+              >
+                {label}
+              </text>
+            ))}
+            <line
+              className="qe-rule-libs"
+              x1={QE_RULES.textX}
+              x2={QE_RULES.x + QE_RULES.w - 12}
+              y1={134}
+              y2={134}
+              stroke={QE_OPT_COLOR}
+              strokeOpacity={0.5}
+            />
+          </g>
+
+          {/* Substrait hand-off: plan → engine */}
+          <line
+            className="qe-hand-arrow"
+            x1={QE_HAND.x1}
+            y1={QE_HAND.y}
+            x2={QE_HAND.x2 - 4}
+            y2={QE_HAND.y}
+            pathLength={1}
+            strokeDasharray="1 1"
+            stroke="var(--tm-text)"
+            strokeWidth={1.25}
+          />
+          <path
+            className="qe-hand-head"
+            d={`M${QE_HAND.x2} ${QE_HAND.y} l-5 -3.5 v7 z`}
+            fill="var(--tm-text)"
+          />
+          <g transform={`translate(${(QE_HAND.x1 + QE_HAND.x2) / 2 - 9} ${QE_HAND.y - 5})`}>
+            <g className="qe-env-icon">
+              <QeEnvelope />
+            </g>
+          </g>
+          <g className="qe-placeholder">
+            <rect
+              x={QE_ENGINE.x}
+              y={QE_ENGINE.y}
+              width={QE_ENGINE.w}
+              height={QE_ENGINE.h}
+              rx={6}
+              fill="none"
+              stroke="var(--tm-muted)"
+              strokeWidth={1.25}
+              strokeDasharray="4 3"
+            />
+            <text
+              x={QE_ENGINE.x + QE_ENGINE.w / 2}
+              y={92}
+              textAnchor="middle"
+              fontWeight={700}
+              fill="var(--tm-muted)"
+            >
+              any engine
+            </text>
+            <text
+              x={QE_ENGINE.x + QE_ENGINE.w / 2}
+              y={108}
+              textAnchor="middle"
+              fill="var(--tm-muted)"
+            >
+              in any language
+            </text>
+          </g>
+
+          {/* Execution engine */}
+          <g className="qe-engine">
+            <LayerBlock
+              layer={LAYER.execution}
+              x={QE_ENGINE.x}
+              y={QE_ENGINE.y}
+              width={QE_ENGINE.w}
+              height={QE_ENGINE.h}
+              text={null}
+            />
+            <text x={QE_OP.x} y={54} fontWeight={700} fill="var(--tm-text)">
+              Execution engine
+            </text>
+          </g>
+          {QE_OPS.slice(0, -1).map((op, i) => (
+            <line
+              key={op}
+              className="qe-op-link"
+              x1={QE_OP.x + QE_OP.w / 2}
+              x2={QE_OP.x + QE_OP.w / 2}
+              y1={QE_OP.y0 + i * QE_OP.pitch + QE_OP.h}
+              y2={QE_OP.y0 + (i + 1) * QE_OP.pitch}
+              stroke={QE_EXEC_COLOR}
+              strokeWidth={1.5}
+            />
+          ))}
+          {QE_OPS.map((op, i) => (
+            <g key={op} className={`qe-op-${i}`}>
+              <rect
+                x={QE_OP.x}
+                y={QE_OP.y0 + i * QE_OP.pitch}
+                width={QE_OP.w}
+                height={QE_OP.h}
+                rx={3}
+                fill="var(--tm-surface)"
+                stroke={QE_EXEC_COLOR}
+                strokeWidth={1.25}
+              />
+              <text
+                x={QE_OP.x + QE_OP.w / 2}
+                y={QE_OP.y0 + i * QE_OP.pitch + QE_OP.h / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="var(--tm-text)"
+              >
+                {op}
+              </text>
+            </g>
+          ))}
+          {QE_LIBS.map(([name, sub], i) => (
+            <g key={name} className={`qe-lib-${i}`}>
+              <text
+                x={QE_LIB.x}
+                y={QE_LIB.y0 + i * QE_LIB.pitch}
+                fontWeight={600}
+                fill="var(--tm-text)"
+              >
+                {name}
+              </text>
+              <text x={QE_LIB.x} y={QE_LIB.y0 + i * QE_LIB.pitch + 12} fill="var(--tm-muted)">
+                {sub}
+              </text>
+            </g>
+          ))}
+          {QE_LANE.rest.map((y) => (
+            <BatchIcon key={y} className="qe-batch-rest" x={QE_LANE.x} y={y} size={QE_BATCH} />
+          ))}
+          {QE_STREAM.map((b) => (
+            <g key={b} className={`qe-stream-${b}`} opacity={0}>
+              <BatchIcon x={QE_LANE.x} y={QE_LANE.bottom} size={QE_BATCH} />
+            </g>
+          ))}
+          <g className="qe-result" opacity={0}>
+            <BatchIcon x={QE_LANE.x} y={44} size={QE_BATCH} />
+          </g>
+          <g className="qe-provider">
+            <LayerBlock
+              layer={LAYER.storage}
+              x={QE_ENGINE.x}
+              y={160}
+              width={QE_ENGINE.w}
+              height={16}
+              text="Your table provider"
+              fontSize={11}
+            />
+          </g>
+
+          {/* Client protocol on top */}
+          <g className="qe-plug">
+            <line
+              x1={QE_PLUG_X}
+              x2={QE_PLUG_X}
+              y1={22}
+              y2={25}
+              stroke={QE_IFACE_COLOR}
+              strokeWidth={2}
+            />
+            <rect x={QE_PLUG_X - 6} y={25} width={12} height={8} rx={2} fill={QE_IFACE_COLOR} />
+            {[-3, 3].map((dx) => (
+              <line
+                key={dx}
+                x1={QE_PLUG_X + dx}
+                x2={QE_PLUG_X + dx}
+                y1={33}
+                y2={QE_ENGINE.y + 1}
+                stroke={QE_IFACE_COLOR}
+                strokeWidth={2}
+              />
+            ))}
+          </g>
+          <g className="qe-iface">
+            <LayerBlock
+              layer={LAYER.interface}
+              x={QE_ENGINE.x}
+              y={2}
+              width={engineRight - QE_ENGINE.x}
+              height={20}
+              text={null}
+            />
+            <text
+              x={QE_ENGINE.x + 11}
+              y={12}
+              dominantBaseline="central"
+              fontWeight={600}
+              fill="var(--tm-text)"
+            >
+              Postgres wire
+            </text>
+            <text
+              className="qe-flight"
+              x={QE_PLUG_X + 5}
+              y={12}
+              dominantBaseline="central"
+              fontWeight={600}
+              fill="var(--tm-text)"
+            >
+              · Flight SQL
+            </text>
+          </g>
+        </g>
+      </g>
+    </svg>
+  );
 }
 
 export function CaseStudiesAnimation() {
