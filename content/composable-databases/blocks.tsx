@@ -153,6 +153,37 @@ export function LayerBlock({
   );
 }
 
+export interface BatchIconProps extends Omit<SVGProps<SVGGElement>, 'x' | 'y'> {
+  x: number;
+  y: number;
+  /** Overall height; width follows from the 3 column bars. */
+  size?: number;
+}
+
+/**
+ * Tiny Arrow record batch glyph: three column bars in the memory-layer color.
+ * Use for "a columnar batch" moving between components.
+ */
+export function BatchIcon({ x, y, size = 14, ...rest }: BatchIconProps) {
+  const w = size * 0.28;
+  const gap = size * 0.08;
+  return (
+    <g transform={`translate(${x} ${y})`} aria-hidden="true" {...rest}>
+      {[0, 1, 2].map((i) => (
+        <rect
+          key={i}
+          x={i * (w + gap)}
+          width={w}
+          height={size}
+          rx={1}
+          fill={LAYER.memory.color}
+          fillOpacity={i === 1 ? 0.65 : 1}
+        />
+      ))}
+    </g>
+  );
+}
+
 /**
  * Timeline position (seconds) at which `phrase` is roughly spoken within a segment,
  * estimated from its character offset in the text. Robust to estimated vs. measured
