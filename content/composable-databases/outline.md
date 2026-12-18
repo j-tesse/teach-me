@@ -12,7 +12,7 @@
 2. Learner can explain why a shared in-memory columnar format (Apache Arrow) is the keystone that makes components interchangeable.
 3. Learner can distinguish the two main storage "kits": analytical (Parquet + table format on object storage) vs. transactional (LSM key-value engine + Raft).
 4. Learner can describe how real systems were assembled from these parts (InfluxDB 3, CockroachDB/TiDB, Spark accelerators via Velox/DataFusion) and sketch a database for a given workload.
-5. Learner can identify what is still *not* off-the-shelf: transactions across layers, optimizer quality, operations, and the glue.
+5. Learner can identify what is still _not_ off-the-shelf: transactions across layers, optimizer quality, operations, and the glue.
 
 ## Scenes
 
@@ -27,7 +27,7 @@
   3. Walk the layers top-down: client protocol → SQL parser → planner/optimizer → execution engine → in-memory data format → storage engine → replication.
   4. Each of these layers now has a mature, open-source, embeddable implementation. The monolith cracks into blocks.
 - **Visual:** A single tall rounded block labelled "Database". Layer labels appear inside it one by one (stacked bands). On the final beat, gaps open between bands and they separate into independent Lego-like blocks.
-- **Checkpoint:** "Which of these layers do you think was the *last* to become a reusable component — and why?"
+- **Checkpoint:** "Which of these layers do you think was the _last_ to become a reusable component — and why?"
 
 ### 2. `arrow` — The keystone: a shared memory format
 
@@ -83,7 +83,7 @@
   4. Execution engine: vectorized operators over Arrow batches — Apache DataFusion (Rust), Velox (C++, from Meta), DuckDB (embedded). You plug in your storage as a "table provider" / connector.
   5. Interface on top: implement the Postgres wire protocol (and get every Postgres driver and tool for free) or Arrow Flight SQL.
 - **Visual:** Horizontal pipeline. SQL string on the left morphs into an AST tree, then into a plan DAG (Scan → Filter → Join → Aggregate). Optimizer pass: Filter node slides down below the Join (pushdown). A "Substrait" envelope wraps the plan and passes it to an engine box, where Arrow batches (small column-striped rectangles) stream up through operators. A pgwire plug icon attaches at the top.
-- **Checkpoint:** "Predicate pushdown moved the filter below the join. Which component *below* the engine can push it even further — and what does it need to do so?"
+- **Checkpoint:** "Predicate pushdown moved the filter below the join. Which component _below_ the engine can push it even further — and what does it need to do so?"
 
 ### 6. `case-studies` — Real databases built this way
 
@@ -96,7 +96,7 @@
   3. Accelerating existing engines: Meta's Velox under Presto (Prestissimo) and Spark (Apache Gluten); DataFusion Comet for Spark. The frontend stays, the execution engine is swapped.
   4. Long tail: GreptimeDB, LanceDB, Seafowl, many "Postgres-compatible" startups — small teams, real databases.
 - **Visual:** The block palette from earlier (colored by layer) at the side. For each case study, blocks fly into a stack with the product name on top; custom pieces are drawn hatched/outlined to distinguish them from off-the-shelf blocks.
-- **Checkpoint:** "In each case study, notice which block is custom. What pattern do you see in *where* teams spend their own engineering?"
+- **Checkpoint:** "In each case study, notice which block is custom. What pattern do you see in _where_ teams spend their own engineering?"
 
 ### 7. `assemble` — Build your own database
 
@@ -113,7 +113,7 @@
 - **Why this kind:** Closing synthesis; a checklist reveal is enough.
 - **Goals:** 5
 - **Beats:**
-  1. The parts are standard; the *seams* aren't. Honest list of what you still own:
+  1. The parts are standard; the _seams_ aren't. Honest list of what you still own:
   2. Transactions and isolation across layers — the components don't agree on concurrency control for you.
   3. Optimizer quality — the framework is free, good statistics and cost models for your workload are not.
   4. Operations — compaction policies, backups, upgrades, multi-tenancy, observability.
@@ -121,9 +121,3 @@
   6. Close: "You can now build a credible database in months, not years. Where it wins is the part you build yourself."
 - **Visual:** The assembled stack from scene 6/7; seams between blocks glow one by one as each hard part is named, with a short label beside each. Final beat: blocks dim except the glowing seams.
 - **Checkpoint:** "If you were starting a database company today, which one layer would you refuse to take off the shelf?"
-
-## Open questions
-
-- Length ~10–12 min OK, or trim (e.g. merge scenes 3+4 into one "storage kits" scene)?
-- Default voice `Kore` with the style above OK?
-- Any specific systems you want covered (e.g. FoundationDB as a "layer" substrate, Postgres extensions like pg_duckdb, Neon's storage split)?
